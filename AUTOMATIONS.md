@@ -103,3 +103,12 @@ Then load `browser-extension/` as an unpacked Chromium extension and click it on
 They are templates only until installed/enabled on the target Fedora account.
 
 For the canonical Fedora runtime, `python3 deploy_runtime.py` copies changed user units, enables the personal bridge, and restarts the long-lived bridge. It neither enables nor triggers retired roadmap/C3 controls. `github-autosync` owns this existing opt-in post-sync deploy contract; source validation must not invoke the helper or infer live acceptance from a merge.
+
+## Procedura per agenti
+
+1. **Prepara.** Apri `AGENTS.md` e `project-capsule.yaml` nella radice; verifica con `git status --short --branch` e `git rev-parse HEAD` quale sorgente stai leggendo.
+2. **Esegui.** Per un import o una rinomina verifica prima id e ambito contro una fixture, poi genera il piano locale previsto dal comando. Controlla precondizioni, conteggi e comportamento al retry prima di una scrittura autorizzata. Sul risultato controlla soltanto i nodi concordati e conserva una ricevuta con dati minimi. Per una regressione di cache prova l'input sintetico prima di consultare l'API.
+3. **Valida.** Per una modifica esegui `mv-workflow plan --base origin/<ramo-canonico>` e `mv-workflow check --mapped --base origin/<ramo-canonico>` da quel worktree. Sostituisci `<ramo-canonico>` con il ramo indicato dal progetto. Se il piano segnala un percorso senza verifica, esegui il controllo pertinente definito nella capsula e registra il motivo della scelta. Per una regressione generale usa `mv-workflow check --select test_full`.
+4. **Registra.** Registra SHA, comando, exit code e prova osservata. Usa `PASS_LOCAL` per i controlli riusciti su Fedora. Riporta a parte il riscontro operativo eventualmente richiesto e il punto esatto da cui riprendere in caso di blocco.
+
+Riferimenti locali: [`README.md`](README.md).
