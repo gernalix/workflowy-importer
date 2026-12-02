@@ -157,7 +157,7 @@ references:
   c2: 'Historical-only reference: /home/daniele/projects/codex-roadmap/roadmap.sqlite;
     no lifecycle writes.'
 freshness:
-  reviewed_commit: 7207c5b106bb839a7c38a4f2eb6f7275a6c2256a
+  reviewed_commit: 885eabec232ec9612b9b26e7525f6afb5e55f6af
   watch_paths:
   - src
   - deploy
