@@ -161,6 +161,103 @@ wf backup ~/Documents/Workflowy/backups/manual.md --format md
 
 The native Workflowy search remains the right tool for normal human searching. The SQLite cache exists for programs: deduplication, history/diffs, joins with PersonalHub, offline processing and avoiding repeated full API reads.
 
+## Native Workflowy Desktop MCP
+
+The native Desktop MCP is preferred for **explicit, guarded bulk renames**
+when it is configured and available. Existing Markdown import, capture, mirror,
+cache, backup and automation commands retain their existing API contracts.
+No additional service, browser automation, open port or scheduler is needed.
+
+On Fedora use the installed global Python MCP SDK (optional dependency
+`mcp>=1.27,<2`; install it through the ordinary approved dependency workflow
+if absent). Keep Workflowy Desktop running, enable **Settings → MCP → Local MCP**,
+and copy the current Connection Link. From the canonical checkout:
+
+```bash
+export PYTHONPATH="$PWD/src"
+python3 -m workflowy_importer.bridge_cli mcp-configure --apply
+python3 -m workflowy_importer.bridge_cli mcp-status
+```
+
+Setup verifies the local MCP handshake before saving the connection in the
+dedicated scoped Bitwarden reference `FEDORA_WORKFLOWY_MCP`, field
+`WORKFLOWY_MCP_URL`. The existing `FEDORA_WORKFLOWY_ENV` API/capture entry
+is not changed. The host reference file contains only the vault item ID;
+the link is never printed, written into Git/config, or passed as an argument.
+The transport accepts only `http://127.0.0.1:<port>/mcp/<token>`, with the
+documented port range 1024–49151, no proxies or redirects. Repeat explicit
+setup after rotating the link. To test a copied link without saving it,
+use `mcp-status --clipboard`. Do not paste the connection link into chat.
+
+For guarded renames prepare a private JSON file (not tracked by Git):
+
+```json
+{
+  "parent_id": "00000000-0000-4000-8000-000000000001",
+  "edits": [
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "expected_name": "Current exact name",
+      "name": "Replacement name"
+    }
+  ]
+}
+```
+
+```bash
+python3 -m workflowy_importer.bridge_cli rename-nodes /path/to/plan.json
+python3 -m workflowy_importer.bridge_cli rename-nodes /path/to/plan.json --apply
+```
+
+Use one verified direct parent per plan (the REST root sentinel is `"None"`),
+1–1024 distinct full UUIDs, and exact API names. The preview checks the
+cloud preconditions without writing. Apply selects native MCP in automatic
+mode, checks the corresponding Desktop names before writing, and reads back
+the changes from REST. If no native reference is configured or its local
+listener is definitively unavailable, REST is used. Invalid credentials,
+inconsistent Desktop/cloud data or an uncertain mutation stop the operation;
+they never cause automatic replay. Use `--backend mcp` to require native
+or `--backend rest` to select REST explicitly. The native route refuses
+names it cannot compare exactly (including any representation mismatch in
+rich text); use the existing REST path where appropriate. This is not a
+transaction or a global concurrency lock; run one writer per target.
+Results report counts and timing, not private names.
+
+### Reproducible live benchmark
+
+```bash
+python3 -m workflowy_importer.bridge_cli benchmark --nodes 16 --apply
+python3 -m workflowy_importer.bridge_cli benchmark --nodes 1024 --apply
+```
+
+This opt-in command creates a uniquely named disposable root, compares 16 REST
+sequential/parallel edits and native individual/bulk edits, checks native
+readback for native writes and verifies the cloud through REST. It reports
+elapsed seconds and extrapolated nodes/minute; it does not claim a sustained
+60-second throughput. The exact test tree is deleted only after a cleanup
+guard passes; if the fixture changes unexpectedly or its state is ambiguous,
+inspect the reported synthetic fixture label rather than blindly retrying.
+No benchmark is run by unit tests, sync or ordinary bridge commands.
+
+Manual Fedora benchmark, 2026-12-02 (prior to packaging this client):
+
+| Method | Nodes | Mutation time | Extrapolated local / write rate |
+|---|---:|---:|---:|
+| REST sequential | 16 | 2.8718 s | 334/min |
+| REST parallel (4) | 16 | 0.8975 s | 1,070/min burst |
+| OpenCode Browse batch | 16 | 1.955 s | 491/min |
+| Native individual | 16 | 0.1646 s | 5,831/min |
+| Native bulk | 16 | 0.0363 s | 26,420/min |
+| Native bulk | 256 | 0.6113 s | 25,128/min |
+| Native bulk | 1024 | 1.9468 s | 31,560/min |
+
+The 1024-edit native sample was confirmed on the cloud in 9.2294 seconds
+including mutation and local verification, equivalent to approximately
+6,657/min. All 1025 fixture nodes were removed, verified by REST HTTP 404.
+REST advertised a 300-update rate-limit window; the burst rates do not
+override that limit. The benchmark implementation is separate from this
+historical measurement.
+
 ## Curated semantic links (local, reversible)
 
 The optional `tools/workflowy_semantic_discover.py` analyzes a **user-owned JSON
@@ -398,7 +495,7 @@ It creates disposable Workflowy data, verifies import, completed todos, internal
 python -m unittest discover -s tests -v
 ```
 
-CI runs the suite on Python 3.11 and 3.13.
+Run verification locally on Fedora; GitHub Actions is disabled.
 Offline tests also require Node.js 22+ for real WebCrypto/Python interoperability
 and fake Chrome worker/options tests. They use synthetic keys and fake HTTP/API
 clients, never a real browser profile, vault or Workflowy account.

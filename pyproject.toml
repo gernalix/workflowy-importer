@@ -14,6 +14,9 @@ dependencies = [
   "cryptography>=41",
 ]
 
+[project.optional-dependencies]
+native = ["mcp>=1.27,<2"]
+
 [project.scripts]
 workflowy-import-md = "workflowy_importer.cli:main"
 workflowy-import-smoke = "workflowy_importer.smoke:main"

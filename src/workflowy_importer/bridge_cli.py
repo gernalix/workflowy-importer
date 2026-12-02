@@ -249,6 +249,10 @@ def _ensure_daily_mirrors(
 
 
 def run(args: argparse.Namespace) -> int:
+    if args.command in {"mcp-status", "mcp-configure", "rename-nodes", "benchmark"}:
+        # Keep these explicitly invoked operations outside the cache/bridge writer.
+        from .native_cli import run_native
+        return run_native(args, lambda: _client(args))
     if args.command == "url":
         print(workflowy_url(args.node_id))
         return 0

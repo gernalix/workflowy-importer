@@ -32,6 +32,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     sub = p.add_subparsers(dest="command", required=True)
 
+    status = sub.add_parser("mcp-status", help="Check the configured native Workflowy connection")
+    status.add_argument("--clipboard", action="store_true", help="Check an explicitly copied connection link without saving it")
+    configure = sub.add_parser("mcp-configure", help="Store a copied connection link in the scoped Bitwarden vault")
+    configure.add_argument("--apply", action="store_true", required=True)
+    rename = sub.add_parser("rename-nodes", help="Verify and optionally apply a guarded JSON bulk rename")
+    rename.add_argument("plan", type=Path)
+    rename.add_argument("--backend", choices=["auto", "mcp", "rest"], default="auto")
+    rename.add_argument("--apply", action="store_true")
+    bench = sub.add_parser("benchmark", help="Measure native and REST edits on a disposable fixture")
+    bench.add_argument("--nodes", type=int, default=16)
+    bench.add_argument("--apply", action="store_true", required=True)
+
     sub.add_parser("sync", help="Refresh the local SQLite cache from Workflowy")
     find = sub.add_parser("find", help="Search the local cache")
     find.add_argument("query")

@@ -32,16 +32,16 @@ def _bitwarden_configured() -> bool:
         raise CredentialError("Bitwarden reference configuration is invalid") from exc
 
 
-def _bitwarden_field(field: str) -> str:
+def _bitwarden_field(field: str, *, reference: str = "FEDORA_WORKFLOWY_ENV") -> str:
     # The existing host runtime validates the project, strips its machine token,
     # and injects only this field. Child output stays in this private pipe.
     runtime = Path.home() / ".local/bin/bws-credential"
     environment = dict(os.environ)
-    for name in ("BWS_ACCESS_TOKEN", "WORKFLOWY_API_KEY", "WORKFLOWY_CAPTURE_TOKEN", "RUST_LOG", "RUST_BACKTRACE"):
+    for name in ("BWS_ACCESS_TOKEN", "WORKFLOWY_API_KEY", "WORKFLOWY_CAPTURE_TOKEN", "WORKFLOWY_MCP_URL", "RUST_LOG", "RUST_BACKTRACE"):
         environment.pop(name, None)
     try:
         result = subprocess.run(
-            [str(runtime), "--ref", "FEDORA_WORKFLOWY_ENV", "--var", field, "--",
+            [str(runtime), "--ref", reference, "--var", field, "--",
              sys.executable, "-c", "import os,sys;sys.stdout.write(os.environ[sys.argv[1]])", field],
             capture_output=True, text=True, env=environment, timeout=55, check=False,
         )
@@ -54,6 +54,25 @@ def _bitwarden_field(field: str) -> str:
 
 def _bitwarden_credential() -> str:
     return _bitwarden_field("WORKFLOWY_API_KEY")
+
+
+MCP_REFERENCE = "FEDORA_WORKFLOWY_MCP"
+MCP_FIELD = "WORKFLOWY_MCP_URL"
+
+
+def mcp_reference_configured() -> bool:
+    path = Path.home() / ".config/bws/references.json"
+    if not path.exists():
+        return False
+    try:
+        return MCP_REFERENCE in json.loads(path.read_text())["references"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise CredentialError("Bitwarden reference configuration is invalid") from None
+
+
+def load_mcp_url() -> str:
+    """Dedicated native connection link from the existing scoped vault."""
+    return _bitwarden_field(MCP_FIELD, reference=MCP_REFERENCE)
 
 
 def load_capture_token() -> str:

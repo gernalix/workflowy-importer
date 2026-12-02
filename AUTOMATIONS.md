@@ -56,7 +56,7 @@ Use one canonical runtime: the ThinkPad/Fedora workstation.
 | 25 | Human-in-the-loop | Actions execute only after an explicit `RUN:` node exists; unknown/non-allowlisted requests remain untouched. |
 | 26 | CLI | `wf` is the common interface for humans, scripts and agents. |
 | 27 | One local API layer | `wf serve` exposes a loopback-only capture endpoint; authenticated Workflowy access stays server-side. |
-| 28 | AI access | The CLI/cache can be used by agents; Workflowy's official Desktop MCP remains preferable when direct AI browsing/editing is wanted. |
+| 28 | AI access | `wf mcp-status`, `wf mcp-configure --apply`, and `wf rename-nodes` use the official Desktop MCP for guarded bulk renames, with verified REST fallback before any write. The explicit `wf benchmark --apply` measures disposable fixtures. See README. |
 | 29 | Filesystem/project index | `wf projects`; local filesystem paths are stored as text because Workflowy local file links are not portable/reliable. |
 | 30 | Filtered life log | All upstream systems can feed `wf ingest`; routing decides what deserves a Workflowy node and optionally a Today mirror. |
 

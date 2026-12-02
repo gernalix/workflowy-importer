@@ -18,6 +18,8 @@ architecture:
   summary: Markdown/model/links handle conversion; api and credentials own remote
     access; cache stores nodes, snapshots, mappings and events; bridge_cli/bridge_arguments
     compose workflows.
+    mcp_client, router and native_cli handle explicit guarded native-first renames;
+    benchmark is opt-in and uses independent cloud readback.
     Default import journals live in private owner state outside source; legacy
     source sidecars require explicit trust. capture_auth owns single-use authenticated
     encrypted capture; credentials retrieves its dedicated vault field; the extension
@@ -26,6 +28,7 @@ architecture:
   entrypoints:
   - src/workflowy_importer/cli.py
   - src/workflowy_importer/bridge_cli.py
+  - src/workflowy_importer/native_cli.py
   important_paths:
   - src/workflowy_importer
   - deploy/systemd
@@ -39,6 +42,8 @@ dependencies:
   purpose: Official Workflowy API HTTP client.
 - name: markdown-it-py
   purpose: Markdown parsing.
+- name: MCP Python SDK 1.27+ (optional)
+  purpose: Native Desktop bulk renames and explicit disposable benchmark.
 - name: Fedora Bitwarden runtime
   purpose: Configured vault credential provider; no legacy fallback after a configured
     vault failure.
