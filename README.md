@@ -4,7 +4,9 @@ A small, safety-first toolkit around the official Workflowy API.
 
 It started as a Markdown importer and now also provides a local automation layer (`wf`) for backup/cache, quick capture, mirrors, routing, ChatGPT capture, external-event ingestion, PersonalHub deep links, reviews and other workflows.
 
-See [AUTOMATIONS.md](AUTOMATIONS.md) for the map of the 30 automation ideas.
+Start with [the task index](docs/START_HERE.md). See [AUTOMATIONS.md](AUTOMATIONS.md)
+for Fedora workflows and [the Oracle projection](docs/ORACLE_PROJECTION.md) for
+SQLite/Datasette and the Calendar-day feed.
 
 ## Install
 
@@ -462,11 +464,13 @@ No custom bridge is needed for the normal Readwise use case: Readwise already pr
 
 ## Runtime architecture
 
-The canonical runtime is the ThinkPad/Fedora workstation, not the Oracle VM.
+The canonical client, capture and cache runtime is the ThinkPad/Fedora workstation.
 
 This is intentional: the workflows in this repository are primarily used while the workstation is already active (browser/ChatGPT capture, PersonalHub data, ActivityWatch, local Markdown and `~/projects`). Keeping the Workflowy bridge, API key, cache and timers on the same machine avoids a second deployment, SSH tunnels, duplicated configuration and cross-machine failure modes.
 
-The Oracle VM is not part of the Workflowy architecture unless a future workflow has a concrete requirement to run independently while the ThinkPad is off.
+The Oracle VM owns only the separate [projection job](docs/ORACLE_PROJECTION.md);
+it does not run a duplicate Fedora automation stack. A common repository does not
+change either deployment.
 
 Missed scheduled work does not require a 24/7 host: the provided systemd timers use `Persistent=true`, so a backup or weekly review missed while the ThinkPad is powered off can run after the machine becomes available again.
 

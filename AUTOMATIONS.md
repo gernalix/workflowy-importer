@@ -4,13 +4,13 @@
 
 ## Deployment decision
 
-Use one canonical runtime: the ThinkPad/Fedora workstation.
+Use one canonical runtime for client automation: the ThinkPad/Fedora workstation.
 
 - Workflowy API key, SQLite cache, bridge, routing and timers live on the ThinkPad.
 - Do not duplicate this stack on the Oracle VM and do not add an SSH tunnel merely to keep it online 24/7.
 - Browser capture, ActivityWatch, PersonalHub data, local Markdown and `~/projects` are already workstation-local, so colocating the automation layer removes unnecessary network/state synchronization.
 - The systemd timers are persistent: missed scheduled runs can be recovered after the ThinkPad starts again.
-- Reconsider the Oracle VM only if a future Workflowy workflow demonstrably needs to execute while the ThinkPad is off.
+- The existing [Oracle projection](docs/ORACLE_PROJECTION.md) is a separate scheduled reader and SQLite/feed writer, not a second copy of this stack.
 
 ## Safety defaults
 

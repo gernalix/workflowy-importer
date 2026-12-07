@@ -1,10 +1,12 @@
 # workflowy-importer
 
-Read project-capsule.yaml, README.md and AUTOMATIONS.md. Keep Markdown/model/link
+Read this file and [the task index](docs/START_HERE.md) in full, then only its
+applicable sections. Consult the capsule for verification. Keep Markdown/model/link
 conversion, API/credential access, cache/event persistence and CLI argument parsing
 separate. Reuse existing clients and storage writers; never replay an ambiguous remote mutation or guess an internal link.
 
-Fedora owns the runtime. Use global Python, isolated task worktrees and the
+Fedora owns the client, capture and cache runtime. The Oracle projection keeps
+its existing separate writer and deployment. Use global Python, isolated task worktrees and the
 installed Git writer. Offline tests use PYTHONPATH=src and fake clients. Do not
 run live smoke, collectors, import/replace, browser capture, semantic enrichment
 or service installation as verification. Historical C2/C3 routes stay retired.

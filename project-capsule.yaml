@@ -5,9 +5,10 @@ identity:
   repository_id: R0097
 scope:
   purpose: Safety-first Markdown import and local Workflowy automation with explicit
-    credential, API, cache and capture boundaries.
+    credential, API, cache and capture boundaries, plus the separate Oracle projection
+    for Datasette and Calendar-day feeds.
   boundaries:
-  - Fedora owns the runtime; no duplicate Oracle deployment.
+  - Fedora owns the local client runtime; Oracle owns only the existing separate projection writer.
   - Remote data mutations, browser capture and live smoke are separate operations.
   - Historical roadmap control-plane routes remain retired.
 repository:
@@ -29,10 +30,14 @@ architecture:
   - src/workflowy_importer/cli.py
   - src/workflowy_importer/bridge_cli.py
   - src/workflowy_importer/native_cli.py
+  - components/oracle_projection/workflowy_job.py
   important_paths:
   - src/workflowy_importer
   - deploy/systemd
   - browser-extension
+  - components/oracle_projection
+  - docs/START_HERE.md
+  - docs/ORACLE_PROJECTION.md
   - tests
   - tools
   - README.md
@@ -55,7 +60,8 @@ dependencies:
 data:
   schema: cache.py owns SQLite nodes, snapshots, mappings and events.
     Native source files and remote Workflowy data
-    remain with their owners. See README.md for journals and replacement behavior.
+    remain with their owners. Oracle workflowy_storage.py owns the separately deployed
+    workflowy_nodes, workflowy_import_runs and workflowy_days tables.
   migrations: Use owning SQLite schema/writers with consistent backup; preserve import
     journals and do not blindly replay uncertain remote mutations.
 runtime:
@@ -64,10 +70,12 @@ runtime:
   - workflowy-bridge.service (template; installation not attested)
   - workflowy-cache-sync.service (template; installation not attested)
   - workflowy-weekly-review.service (template; installation not attested)
+  - workflowy-import.service (preexisting Oracle projection; not installed by this repository review)
   timers:
   - workflowy-backup.timer (template; installation not attested)
   - workflowy-cache-sync.timer (template; installation not attested)
   - workflowy-weekly-review.timer (template; installation not attested)
+  - workflowy-import.timer (preexisting Oracle projection; separate from Fedora timers)
   containers: []
 devices: []
 commands:
@@ -142,6 +150,7 @@ safety:
     mutation retry.
   - Do not activate retired roadmap routes or install runtime during verification.
   risky_operations:
+  - Running the Oracle entrypoint can fetch live data, write the projection and notify; use only offline fixtures for source validation.
   - Remote import/replace, semantic enrichment, PersonalHub writes, live smoke and
     browser capture change data or external state.
   recovery:
@@ -167,6 +176,7 @@ freshness:
   - pyproject.toml
   - deploy_runtime.py
   - .github/workflows
+  - components/oracle_projection
 artifacts:
   agents: AGENTS.md
   architecture: README.md
@@ -182,6 +192,7 @@ change_verification:
   - project-capsule.yaml
   - AGENTS.md
   - '*.md'
+  - docs/*
   commands:
   - lint
 - paths:
@@ -190,6 +201,7 @@ change_verification:
   - tools/*
   - deploy/*
   - browser-extension/*
+  - components/oracle_projection/*
   - pyproject.toml
   - '*.py'
   - .github/*
