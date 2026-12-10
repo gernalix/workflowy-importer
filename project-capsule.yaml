@@ -16,16 +16,18 @@ repository:
   branch_policy: Use isolated task worktrees and the installed single writer with
     protected main integration.
 architecture:
-  summary: Markdown/model/links handle conversion; api and credentials own remote
-    access; cache stores nodes, snapshots, mappings and events; bridge_cli/bridge_arguments
-    compose workflows.
-    mcp_client, router and native_cli handle explicit guarded native-first renames;
-    benchmark is opt-in and uses independent cloud readback.
-    Default import journals live in private owner state outside source; legacy
-    source sidecars require explicit trust. capture_auth owns single-use authenticated
-    encrypted capture; credentials retrieves its dedicated vault field; the extension
-    keeps pairing only in trusted browser session storage. README.md and AUTOMATIONS.md
-    describe operation and migration boundaries.
+  summary: >-
+    Markdown/model/links handle conversion; api and credentials own remote access; cache
+    stores nodes, snapshots, mappings and events; bridge_cli/bridge_arguments compose
+    workflows. mcp_client, router and native_cli handle explicit guarded native-first
+    renames; benchmark is opt-in and uses independent cloud readback. Default import
+    journals live in private owner state outside source; legacy source sidecars require
+    explicit trust. capture_auth owns single-use authenticated encrypted capture;
+    credentials retrieves its dedicated vault field; the extension keeps pairing only in
+    trusted browser session storage. README.md and AUTOMATIONS.md describe operation and
+    migration boundaries. The Oracle projection source under components/oracle_projection
+    has separate job, date, failure and storage modules. Its writer and deployment remain on
+    Oracle.
   entrypoints:
   - src/workflowy_importer/cli.py
   - src/workflowy_importer/bridge_cli.py
@@ -166,7 +168,7 @@ references:
   c2: 'Historical-only reference: /home/daniele/projects/codex-roadmap/roadmap.sqlite;
     no lifecycle writes.'
 freshness:
-  reviewed_commit: 885eabec232ec9612b9b26e7525f6afb5e55f6af
+  reviewed_commit: 689636ef5d0ca5e7f5401585990a7ad18e79daf4
   watch_paths:
   - src
   - deploy
