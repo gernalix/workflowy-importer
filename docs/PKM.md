@@ -1,7 +1,8 @@
 # Periodic semantic review on Fedora
 
-The consumer runs in **dry-run only**. It has no cloud mutation command.
-Its only proposed trigger is the existing Workflowy cache sync. The
+The semantic consumer creates a dry-run proposal. The separately authorized live
+consumer applies the supported reversible operations through the existing REST client.
+Its only periodic trigger is the existing Workflowy cache sync. The
 [example drop-in](../deploy/systemd/workflowy-cache-sync-pkm.conf.example)
 is inert and excluded from the runtime deployer's unit list. It runs after a
 successful sync. The cache and review have separate success criteria. Check
@@ -68,9 +69,29 @@ PYTHONPATH=src python3 -B -m workflowy_importer.pkm_recovery restore "$PACKAGE" 
 ```
 
 The [restore criteria](RESTORE_ACCEPTANCE.md) apply separately to a live account.
-The local lock cannot serialize other clients. Any later online writer must
-share a single mutation path with capture and imports, verify a fresh backup
-and ownership, check revisions before each operation and read back each result.
-An authoritative applied journal is needed for subsequent ownership decisions.
-The trial journal cannot grant that authority. No permanent activation or
-production write follows from a successful review. See [current state](PKM_STATE.md).
+The [live drop-in example](../deploy/systemd/workflowy-cache-sync-pkm-live.conf.example)
+invokes the owner-approved `tools/workflowy_pkm_live.py` from the existing sync.
+Use its own private state and bindings. It prepares the current Desktop pair,
+pulls and verifies attachments if needed, computes a local proposal, verifies the
+complete backup, then acquires the shared Fedora writer lease. The REST client,
+capture handler and native rename/benchmark paths share that lease. Other
+Workflowy clients cannot be locked by Fedora. The executor checks the current
+outline before every mutation and verifies its content, identity, order and
+layout afterwards. Server modification timestamps and rank values can change.
+Small outlines use the list endpoint and larger outlines use the rate-limited
+full export. One private journal records intent, returned ID and cloud acknowledgement.
+Synthetic plan IDs are mapped to actual IDs before ownership is recorded.
+
+Supported operations are category creation, moves, quarantining, edits and mirror
+creation. Existing user nodes are never permanently deleted automatically.
+A rollback can delete only newly created, verified empty categories or the mirror
+created by that transaction. Unconfirmed quarantine remains recoverable after
+30 days. Wrong or changed source data blocks the transaction. An unresolved
+transaction marker prevents further writes until reconciliation, including where
+a cloud response was ambiguous. Do not remove that marker to retry a write.
+
+For a confirmed transaction with the whole outline still matching its
+acknowledged state, `tools/workflowy_pkm_live.py --rollback PRIVATE_JOURNAL`
+can replay inverses. Stop the review hook before an operator rollback and
+reconcile ownership and cursor before resuming. An unresolved intent without
+readback requires inspection. Retain all evidence. See [current state](PKM_STATE.md).

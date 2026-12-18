@@ -97,8 +97,22 @@ These checks measure influence and repeatability. They do not measure
 classification accuracy or long-term reliability. Counts, model inputs,
 receipts, journals and backup digests stay in private storage.
 
+## Owner-approved live activation
+
+The owner separately authorized permanent maintenance after real write and
+rollback verification. Current task uses the exclusive maintenance, API writer
+lease and existing sync integration scope. The previous checkpoint remains
+the source for the private reset and recovery evidence.
+
+The disposable test branch was created in the actual outline under a private
+writer lease. The full-export rate limit made repeated reads slow. A confirmed
+prefix of four operations was rolled back, then the list-based readback exercised
+five actual writes and five inverses, including category creation, movement,
+rich-text edit, mirror and quarantine. The fixture was removed and the original
+outline content, IDs, hierarchy and sibling order were checked. No user leaf
+deletion was performed. Server-generated timestamps are not restored.
+
 ## Next action
 
-Hold at verified dry-run. Permanent activation requires separate owner
-approval. No production maintenance writer or repeating review is installed.
-Do not repeat the cutover.
+Integrate and install the approved post-sync command. Check a real service
+execution and record the receipt. No new timer or reset.

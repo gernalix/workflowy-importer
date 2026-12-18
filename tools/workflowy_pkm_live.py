@@ -1,0 +1,175 @@
+"""Existing cache service post-sync maintenance. Plans locally, applies through REST."""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+from workflowy_importer.api import WorkflowyClient
+from workflowy_importer.credentials import load_api_key
+from workflowy_importer.pkm_backup import (attachment_rows, digest, encode, index, private_directory,
+                                           pull_attachments, read_native, require, save)
+from workflowy_importer.pkm_live import apply, rollback
+from workflowy_importer.pkm_recovery import paired_backup, verify
+from workflowy_importer.pkm_review import changes, ownership
+from workflowy_importer.pkm_sandbox import exclusive, transition
+from workflowy_importer.mcp_client import connect_native
+from workflowy_pkm_review import cache_input, checkpoint, prepare_desktop, latest_desktop_pair
+
+
+def read(path):
+    return json.loads(path.read_bytes())
+
+
+def managed_after(rows, plan, result, managed):
+    simulated = transition(rows, plan)
+    ledger = ownership(simulated, plan, managed)
+    mapping = result["mapping"]
+
+    def remap(value):
+        if isinstance(value, str):
+            return mapping.get(value, value)
+        if isinstance(value, list):
+            return [remap(v) for v in value]
+        if isinstance(value, dict):
+            return {remap(k): remap(v) for k, v in value.items()}
+        return value
+
+    return remap(ledger)
+
+
+async def file_evidence(rows, pair, state):
+    native = read_native(pair)
+    if not attachment_rows(native):
+        return None
+    stage = Path(tempfile.mkdtemp(prefix="attachments-", dir=state))
+    async with connect_native() as client:
+        records = await pull_attachments(client, native, rows, stage / "pulled",
+                                         Path.home() / ".config/WorkFlowy/attachments")
+    package = stage / "verified"
+    sha = paired_backup(rows, pair, package, fresh=(stage / "pulled", records))
+    return package, sha
+
+
+def restore_cursor(cursor, prior):
+    if prior:
+        checkpoint(cursor, prior)
+    else:
+        cursor.unlink(missing_ok=True)
+
+
+def cycle(args):
+    state = private_directory(args.state)
+    review = private_directory(state / "review")
+    with exclusive(state):
+        pending = state / "pending.json"
+        cursor = review / "last.json"
+        if pending.exists():
+            interrupted = read(pending)
+            current = read(cursor) if cursor.exists() else {}
+            if current != interrupted["prior"]:
+                folder = review / current["generation"]
+                require(not (folder / "live/started.json").exists(),
+                        "Unresolved maintenance transaction")
+            restore_cursor(cursor, interrupted["prior"])
+            pending.unlink()
+        prior = read(cursor) if cursor.exists() else {}
+        rows = cache_input(args.cache, int(time.time()))
+        if not changes(rows, prior, int(time.time()), args.zone)[0]:
+            return {"status": "not_due", "live_writes": 0}
+        roots = read(args.bindings)
+        asyncio.run(prepare_desktop(args.cache, args.desktop_root, review, roots, args.zone))
+        pair = latest_desktop_pair(args.desktop_root)
+        evidence = asyncio.run(file_evidence(rows, pair, state))
+        ledger = state / "managed.json"
+        managed = read(ledger) if ledger.exists() else {}
+        # The pending marker covers crashes anywhere from planning through cursor publication.
+        save(pending, encode({"prior": prior, "at": int(time.time())}))
+        command = [str(Path(__file__).with_name("workflowy-semantic")), "--review",
+                   "--cache", str(args.cache), "--desktop-root", str(args.desktop_root),
+                   "--bindings", str(args.bindings), "--state", str(review),
+                   "--model", str(args.model), "--zone", args.zone, "--limit", "10"]
+        if ledger.exists():
+            command += ["--managed", str(ledger)]
+        if evidence:
+            command += ["--evidence", str(evidence[0]), "--sha256", evidence[1]]
+        elif args.evidence:
+            command += ["--evidence", str(args.evidence), "--sha256", args.sha256]
+        isolated = ["/usr/bin/bwrap", "--die-with-parent", "--unshare-net",
+                    "--unshare-pid", "--new-session", "--ro-bind", "/", "/",
+                    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+                    "--bind", str(review), str(review), *command]
+        try:
+            proc = subprocess.run(isolated, capture_output=True, text=True, timeout=600)
+            require(proc.returncode == 0, "Semantic planner failed")
+        except Exception:
+            # The isolated planner has no access to the mutation client.
+            restore_cursor(cursor, prior)
+            pending.unlink()
+            raise
+        new = read(cursor)
+        require(new != prior, "No new verified review")
+        folder = review / new["generation"]
+        report = read(folder / "receipt.json")
+        plan = read(folder / "trial/journal.json")
+        before = read(folder / "trial/before.json")
+        if isinstance(before, dict):
+            before = before["nodes"]
+        require(report["status"] == "dry_run" and report["paired_backup"]
+                and digest((folder / "receipt.json").read_bytes()) == new["receipt"]
+                and digest(encode(plan)) == report["journal_sha256"], "Unverified proposal")
+        verify(folder / "backup", report["backup_sha256"])
+        require(index(before) == index(read(folder / "backup/export.json")["nodes"]),
+                "Backup differs from proposed input")
+        journal = private_directory(folder / "live")
+        try:
+            with WorkflowyClient(load_api_key(provider="bitwarden"), timeout=90) as api:
+                # A no-op cycle still verifies the authenticated outline.
+                result = apply(api, before, plan, journal)
+        except Exception:
+            if not (journal / "started.json").exists():
+                restore_cursor(cursor, prior)
+                pending.unlink()
+            raise
+        checkpoint(ledger, managed_after(before, plan, result, managed))
+        save(folder / "live-receipt.json", encode({"status": "applied", "writes": result["writes"],
+                                                  "receipt": new["receipt"]}))
+        pending.unlink()
+        return {"status": "applied", "live_writes": result["writes"],
+                "due": report["effective"], "new_windows": report["new_windows"]}
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--desktop-root", type=Path)
+    parser.add_argument("--bindings", type=Path)
+    parser.add_argument("--state", type=Path)
+    parser.add_argument("--model", type=Path)
+    parser.add_argument("--zone", default="Europe/Copenhagen")
+    parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--sha256")
+    parser.add_argument("--rollback", type=Path)
+    args = parser.parse_args()
+    if args.rollback:
+        with WorkflowyClient(load_api_key(provider="bitwarden"), timeout=90) as api:
+            print(json.dumps({"rolled_back": rollback(api, args.rollback)}))
+        return
+    require(all((args.cache, args.desktop_root, args.bindings, args.state, args.model)),
+            "Missing configuration")
+    require(bool(args.evidence) == bool(args.sha256), "Incomplete attachment evidence")
+    print(json.dumps(cycle(args)))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(json.dumps({"status": "blocked", "type": type(exc).__name__}))
+        raise SystemExit(2) from None

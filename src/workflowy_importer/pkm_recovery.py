@@ -208,7 +208,7 @@ def _file_identity(node):
             if name.startswith("s3_file_")}
 
 
-def paired_backup(rows, desktop: Path, destination: Path, *, evidence=None):
+def paired_backup(rows, desktop: Path, destination: Path, *, evidence=None, fresh=None):
     """Local generation from two already committed inputs. No cache or network writes.
 
     Reuse bytes only with matching verified attachment identity. Never trust a file
@@ -232,7 +232,16 @@ def paired_backup(rows, desktop: Path, destination: Path, *, evidence=None):
     records = []
     files = private_directory(out / "files")
     attachments = attachment_rows(native)
-    if attachments:
+    if attachments and fresh:
+        source, records = fresh
+        require([node["id"] for node in attachments] == [r["id"] for r in records],
+                "Fresh file inventory differs")
+        for record in records:
+            if record["state"] == "verified":
+                data = (source / record["id"]).read_bytes()
+                require(digest(data) == record["sha256"], "Fresh file bytes differ")
+                save(files / record["id"], data)
+    elif attachments:
         require(evidence and evidence[1], "Missing verified attachment source")
         source, sha = evidence
         verify(source, sha)

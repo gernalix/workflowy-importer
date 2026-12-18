@@ -183,7 +183,7 @@ def checkpoint(path, data):
 
 
 def run(read, roots, state, model, now, zone, *, native=None, managed=None, desktop=None,
-        evidence=None):
+        evidence=None, limit=50):
     """Rehearse in private state, rechecking the input just before committing the cursor."""
     start = time.monotonic()
     with exclusive(state) as state:
@@ -256,7 +256,7 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None, desk
         # The API omits attachment metadata. An unpaired snapshot must not propose destructive work.
         effective = due if metadata == "paired" else due - {"week", "month"}
         plan = suggest(rows, roots, now, effective, touched, topics, pairs,
-                       files=files, managed=managed)
+                       files=files, managed=managed, limit=limit)
         if "day" not in effective:
             # A second pass on the same day must not consume unreviewed daily changes.
             plan["deferred"] = sorted(set(plan["deferred"]) | touched)
@@ -297,6 +297,8 @@ def main():
     desktop.add_argument("--desktop-root", type=Path, help="Newest completed Desktop pair after sync")
     ap.add_argument("--evidence", type=Path, help="Verified recovery package for attachment bytes")
     ap.add_argument("--sha256", help="Previously recorded SHA-256 for the evidence manifest")
+    ap.add_argument("--limit", type=int, default=50)
+    ap.add_argument("--managed", type=Path, help="Private acknowledged ownership ledger")
     ap.add_argument("--bindings", type=Path, required=True)
     ap.add_argument("--state", type=Path, required=True)
     ap.add_argument("--model", type=Path)
@@ -327,7 +329,9 @@ def main():
     native = [json.loads(row) for row in args.native.open(encoding="utf-8")] if args.native else None
     pair = latest_desktop_pair(args.desktop_root) if args.desktop_root else args.desktop
     print(json.dumps(run(read, bindings, private_directory(args.state), args.model, now,
-                         args.zone, native=native, desktop=pair, evidence=evidence)))
+                         args.zone, native=native, desktop=pair, evidence=evidence,
+                         managed=json.loads(args.managed.read_bytes()) if args.managed else None,
+                         limit=args.limit)))
 
 
 if __name__ == "__main__":

@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import nullcontext
+
+from .writer import writer
 
 from .credentials import mcp_reference_configured
 from .mcp_client import connect_native, NativeUnavailable
@@ -37,14 +40,14 @@ def run_native(args, api_factory) -> int:
             return 0
         if args.command == "rename-nodes":
             plan = load_plan(args.plan)
-            with api_factory() as api:
+            with (writer() if args.apply else nullcontext()), api_factory() as api:
                 _emit(await rename(api, plan, backend=args.backend, apply=args.apply))
             return 0
         if args.command == "benchmark":
             from .benchmark import run_benchmark
             if not 16 <= args.nodes <= 1024:
                 raise ValueError("Benchmark requires 16–1024 nodes")
-            with api_factory() as api:
+            with writer(), api_factory() as api:
                 # A benchmark measures a single attempt rather than hidden retry delays.
                 api.max_retries = 0
                 await run_benchmark(api, nodes=args.nodes, emit=_emit)

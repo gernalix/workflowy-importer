@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .api import WorkflowyAPIError, WorkflowyClient
 from .automation import classify_with_optional_command, load_rules
+from .writer import writer
 from .capture_auth import AUTH_HEADERS, CaptureAuthError, CaptureAuthority
 
 def _ensure_mirror_parent(client: WorkflowyClient) -> str:
@@ -147,7 +148,8 @@ def serve(
                 payload = json.loads(authority.decrypt(receipt, body))
                 if not isinstance(payload, dict):
                     raise ValueError("JSON body must be an object")
-                node_id, rule = _capture_payload(client, payload, rules)
+                with writer():
+                    node_id, rule = _capture_payload(client, payload, rules)
             except (ValueError, WorkflowyAPIError, OSError):
                 self._reply(400, {"error": "capture failed; remote outcome may be uncertain"})
                 return

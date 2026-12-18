@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from .writer import writer
+
 
 class WorkflowyAPIError(RuntimeError):
     def __init__(
@@ -46,7 +48,13 @@ class WorkflowyClient:
     def __exit__(self, exc_type, exc, tb) -> None:
         self.close()
 
-    def _request(
+    def _request(self, method, path, **kwargs):
+        if method.upper() in {"GET", "HEAD"}:
+            return self._request_unlocked(method, path, **kwargs)
+        with writer():
+            return self._request_unlocked(method, path, **kwargs)
+
+    def _request_unlocked(
         self,
         method: str,
         path: str,
