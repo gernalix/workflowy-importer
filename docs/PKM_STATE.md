@@ -146,5 +146,25 @@ local rehearsal and live writer. The previous backup and ownership state
 remain intact. The weekly synthetic exercise returned candidate operations
 which were filtered and reversibly rehearsed. A separate monthly-only
 Codex turn proposed a coherent category and the isolated forward/reverse
-readback agreed. Next, deploy through the existing timer's service and
-verify the immediate owner-requested comprehensive review.
+readback agreed. The model also confirmed semantic routing and grouping in separate actual
+noninteractive synthetic turns after the tool surface was disabled.
+
+The installed service now uses the hybrid flag in its existing post-sync
+drop-in. The immediate request ran in the actual Fedora user service with a
+fresh cache and paired recovery package. An initial run confirmed both
+weekly/monthly model periods but had no actionable rows. A follow-up added
+safe read-only context for protected linked structure. The final immediate
+run processed all three periods, including a real Codex turn with sanitized
+structural context. Both sync and post-sync exited zero. No write was needed,
+the force marker was consumed, the transaction state was clear, and no
+Codex period remained due. The existing timer and capture bridge were active.
+
+Final runtime source `46be185895687e4aadc4ab70cba3f9a7f7d97643`. Fedora 45,
+`mv-workflow check --mapped --base origin/main --expect-head <SHA>`:
+test_full and lint exit 0, PASS_LOCAL (135 tests). Detailed real and
+synthetic receipts, content and identifiers are private.
+
+Next action: regular hybrid maintenance on the existing timer. Daily work
+remains local. Weekly/monthly use the authenticated Codex CLI, with
+unavailable periods left due and protected content excluded from mutations.
+Quarantine and rollback follow the previously approved writer contract.

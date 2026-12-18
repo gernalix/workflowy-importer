@@ -104,13 +104,17 @@ through the local E5 encoder. The weekly and monthly decisions come from
 the installed, noninteractive, authenticated Codex CLI. A single invocation
 can cover both due periods. The model sees only the projected current active
 outline with opaque identifiers. Attachments, known sensitive or credential
-patterns, external-system material, recently modified rows, nested calendar
-conversations and long rows are excluded from remote review. Remaining
-eligible note text is processed by the authenticated ChatGPT/Codex service.
+patterns and external-system material are excluded. Rows outside the mutable
+scope can supply limited read-only structural context and sanitized short titles
+without actionable identifiers, with URLs removed. Recently modified rows,
+nested calendar conversations and long rows remain protected from changes.
+Eligible text and sanitized context are processed by the authenticated
+ChatGPT/Codex service.
 It is never placed in Git.
 
 The CLI receives a JSON schema, runs with the read-only sandbox, shell and
-hooks disabled, no user-configured MCPs and no subagents. The ephemeral turn
+hooks, apps, plugins and memories disabled, no user-configured MCPs and no
+subagents. The ephemeral turn
 returns candidate operations, not a workflow mutation. The host checks
 successful completion and the absence of tool calls. The local planner
 rejects stale input, invented targets, unsafe sources, quantities that differ,
@@ -124,8 +128,8 @@ The existing reversible writer handles all accepted operations.
 If Codex is unavailable, daily routing can still run and the weekly/monthly
 clocks remain due. A later sync retries Codex. The one-time owner-requested
 `force-review.json` marker in the private live state requests all three
-periods and is consumed only after a successful applied receipt. No new
-scheduler or service is required. The exact model output and per-call
+periods and is consumed only after a successful applied receipt. Work deferred
+by the write budget leaves its period due. No new scheduler or service is required. The exact model output and per-call
 receipt stay in private state outside Git. Large requests are split into
 bounded chunks, so cross-chunk relationships may be missed. The model
 does not receive content excluded by the local privacy and context guards.
