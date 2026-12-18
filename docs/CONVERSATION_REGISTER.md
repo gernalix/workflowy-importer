@@ -3,7 +3,7 @@
 Decision 2026-12-18: publish only conversations created from local midnight
 in Europe/Copenhagen. No historical import; title and private deep link only.
 The source is read-only Prompt History for ChatGPT and native Codex thread
-state for actual titles and creation times. ChatGPT's date is the earliest
+state for creation times and the actual display name (threads.name, with session_index thread_name fallback). The raw threads.title field contains the first prompt and is never published. A started unnamed thread gets a neutral temporary label until its native title arrives; blank unused threads are excluded. This avoids copying private prompts or attachment paths. ChatGPT's date is the earliest
 indexed message; incomplete source histories cannot prove native creation.
 Attached Codex child threads are excluded. Cloud-only coverage is unverified.
 The register does not fetch/export chats or manage browser credentials.

@@ -103,13 +103,34 @@ class RegisterTests(unittest.TestCase):
             for ident, stamp, title in [(OLD,"2026-12-17T20:00:00Z","Old"),(OLD,"2026-12-18T02:00:00Z","Reopened"),(ID,"2026-12-17T23:15:00Z","New")]:
                 db.execute("INSERT INTO prompts VALUES('chatgpt',?,?,?,?)",(ident,stamp,title,stamp))
         with closing(sqlite3.connect(c)) as db, db:
-            db.execute("CREATE TABLE threads(id,created_at_ms,created_at,title,attached_thread_parent_id)")
-            db.execute("INSERT INTO threads VALUES(?,1797558000000,0,'Native title',null)",(ID,))
-            db.execute("INSERT INTO threads VALUES(?,1797558000000,0,'Child',?)",(OLD,ID))
+            db.execute("CREATE TABLE threads(id,created_at_ms,created_at,title,name,attached_thread_parent_id)")
+            db.execute("INSERT INTO threads VALUES(?,1797558000000,0,'First prompt with private path','Native title',null)",(ID,))
+            db.execute("INSERT INTO threads VALUES(?,1797558000000,0,'Child prompt','Child',?)",(OLD,ID))
         items = collect(h,c)
         self.assertEqual({i.key for i in items},{"chatgpt:"+ID,"codex:"+ID})
         self.assertEqual(items[0].day,CUTOFF)
         self.assertEqual(items[1].url,"codex://threads/"+ID)
+        self.assertEqual(items[1].title,"Native title")
+
+    def test_codex_title_index_and_pending_and_named_empty_prompt(self):
+        h = self.root/"history"; c = self.root/"state"
+        named = "00000000-0000-4000-8000-000000000003"
+        blank = "00000000-0000-4000-8000-000000000004"
+        with closing(sqlite3.connect(h)) as db, db:
+            db.execute("CREATE TABLE prompts(source,conversation_id,created_at,title,updated_at)")
+        with closing(sqlite3.connect(c)) as db, db:
+            db.execute("CREATE TABLE threads(id,created_at_ms,created_at,title,name,attached_thread_parent_id)")
+            db.executemany("INSERT INTO threads VALUES(?,1797558000000,0,?,?,null)",[
+                (ID, "Sensitive long pasted prompt /home/private/file", None),
+                (OLD, "Private prompt with attachments", ""),
+                (named, "", "Real display name"),
+                (blank, "", None),
+            ])
+        (self.root/"session_index.jsonl").write_text('{"id":"'+ID+'","thread_name":"Indexed display title"}\n'+
+            '{"id":"'+named+'","thread_name":"Stale title"}\n'+'incomplete', encoding="utf-8")
+        rows = {r.id:r.title for r in collect(h,c)}
+        self.assertEqual(rows,{ID:"Indexed display title", OLD:"Conversazione Codex (titolo in attesa)", named:"Real display name"})
+
 
 if __name__ == "__main__":
     unittest.main()

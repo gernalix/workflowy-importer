@@ -73,6 +73,27 @@ def local_day(value):
         return None
 
 
+
+def codex_named_threads(path):
+    names = {}
+    if not path.is_file():
+        return names
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                # The producer may be appending the final line.
+                continue
+            if not isinstance(entry, dict):
+                continue
+            ident = canonical_id(entry.get("id"))
+            name = entry.get("thread_name")
+            if ident and isinstance(name, str) and name.strip():
+                names[ident] = " ".join(name.split())
+    return names
+
+
 def collect(history, state):
     results = {}
     cutoff = datetime.combine(CUTOFF, time.min, tzinfo=ZONE)
@@ -96,20 +117,23 @@ def collect(history, state):
             if key and day and CUTOFF <= day <= datetime.now(ZONE).date() and title and title.strip():
                 item = Conversation("chatgpt", key, day, " ".join(title.split()))
                 results[item.key] = item
-    # The native Codex state has actual thread titles and creation timestamps.
-    # Attached child threads are not user-facing conversations.
+    # 'title' is often the entire first user message, not the UI name.
+    # The session index mirrors the native display name and is a fallback
+    # only; a blank not-yet-named thread never exposes the prompt.
+    index = codex_named_threads(Path(state).expanduser().with_name("session_index.jsonl"))
     with closing(read_only(state)) as db:
         rows = db.execute("""
-            SELECT id, coalesce(created_at_ms, created_at*1000), title
+            SELECT id, coalesce(created_at_ms, created_at*1000), name,
+                   trim(coalesce(title,''))<>''
             FROM threads WHERE coalesce(created_at_ms,created_at*1000)>=?
               AND attached_thread_parent_id IS NULL
-              AND trim(coalesce(title,''))<>''
             """, (int(cutoff.timestamp()*1000),))
-        for ident, millis, title in rows:
+        for ident, millis, name, started in rows:
             key = canonical_id(ident)
             day = datetime.fromtimestamp(millis/1000, ZONE).date()
-            if key and CUTOFF <= day <= datetime.now(ZONE).date():
-                item = Conversation("codex", key, day, " ".join(title.split()))
+            named = " ".join((name or "").split()) or index.get(key, "")
+            if key and CUTOFF <= day <= datetime.now(ZONE).date() and (named or started):
+                item = Conversation("codex", key, day, named or "Conversazione Codex (titolo in attesa)")
                 results[item.key] = item
     return sorted(results.values(), key=lambda c: (c.day, c.source, c.id))
 
