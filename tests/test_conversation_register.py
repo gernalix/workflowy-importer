@@ -74,6 +74,19 @@ class RegisterTests(unittest.TestCase):
         self.assertEqual(len(self.api.nodes),4)
         self.assertNotEqual(self.db.execute("SELECT node_id FROM mappings WHERE namespace=? AND external_key=?", (NAMESPACE,item.key)).fetchone()[0],"pending")
 
+    def test_embedded_url_and_pending_autolink_repair(self):
+        item = Conversation("codex",ID,CUTOFF,"Review https://example.test/a")
+        self.assertIn("[link]",item.label)
+        project(self.api,self.db,[item],"root",apply=True)
+        self.api.nodes[-1]["name"] = f'<a href="{item.url}">Review </a><a href="https://example.test/a">example.test</a>'
+        old = f'<a href="{item.url}">Review https://example.test/a</a>'
+        import json
+        self.db.execute("UPDATE mappings SET node_id='pending',metadata_json=? WHERE namespace=? AND external_key=?", (json.dumps({"name":old}),NAMESPACE,item.key))
+        self.db.commit()
+        self.assertEqual(project(self.api,self.db,[item],"root",apply=True)["update"],1)
+        self.assertEqual(len(self.api.nodes),4)
+        self.assertEqual(self.api.nodes[-1]["name"],item.label)
+
     def test_pending_create_is_not_replayed(self):
         project(self.api,self.db,[self.item],"root",apply=True)
         self.api.nodes.pop()

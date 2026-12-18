@@ -23,3 +23,7 @@ and authenticated verification. No new timer; retain the existing cache sync
 and semantic maintenance. Back up into the existing cache snapshot before
 writes and refresh the cache from live readback after successful writes.
 A stale source cannot be treated as evidence of complete coverage.
+
+Workflowy automatically links addresses inside a title. Replace any embedded
+URL in the display label with [link] to preserve one clickable conversation
+link; the source title remains unchanged.

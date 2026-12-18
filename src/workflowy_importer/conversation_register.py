@@ -23,6 +23,7 @@ MARKER = "conversation-register:v1:"
 ZONE = ZoneInfo("Europe/Copenhagen")
 DAY = re.compile(r'^<time\s+startYear="(\d{4})"\s+startMonth="(\d{1,2})"\s+startDay="(\d{1,2})">')
 NAMESPACE = "conversation-register.v1"
+EMBEDDED_URL = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.)[^\s]+")
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,11 @@ class Conversation:
 
     @property
     def label(self):
-        return f'<a href="{self.url}">{escape(self.title)}</a>'
+        # Workflowy auto-links URLs even inside an existing anchor, which
+        # can split the conversation link. Keep the descriptive title while
+        # replacing embedded addresses with a non-link label.
+        title = EMBEDDED_URL.sub("[link]", self.title)
+        return f'<a href="{self.url}">{escape(title)}</a>'
 
     @property
     def note(self):
@@ -162,6 +167,16 @@ def same_name(left, right):
     return unescape(str(left or "")) == unescape(str(right or ""))
 
 
+def pending_autolink(prior, actual, wanted):
+    if not prior or prior[0] != "pending":
+        return False
+    previous = json.loads(prior[1])["name"]
+    match = re.fullmatch(r'<a href="([^"]+)">(.*)</a>', previous, re.S)
+    return bool(match and EMBEDDED_URL.search(unescape(match[2]))
+                and f'href="{match[1]}"' in actual
+                and f'href="{match[1]}"' in wanted)
+
+
 def ensure(client, db, nodes, key, parent, name, note, apply, counts):
     hits = matching(nodes, note)
     prior = _mapping(db, key)
@@ -176,7 +191,7 @@ def ensure(client, db, nodes, key, parent, name, note, apply, counts):
             raise ValueError("Managed node moved; refusing to move or duplicate")
         actual = str(existing.get("name") or "")
         if not same_name(actual, name):
-            if not prior or not same_name(json.loads(prior[1])["name"], actual):
+            if (not prior or not same_name(json.loads(prior[1])["name"], actual)) and not pending_autolink(prior, actual, name):
                 raise ValueError("Managed name edited outside the register")
             counts["update"] += 1
             if apply:
