@@ -180,5 +180,17 @@ and URL addresses are removed from the Codex projection. Unknown mirrors
 and deletion/edit of linked notes remain protected. Offline tests cover
 positive recognition, ordinary mirrors, missing forward links,
 idempotence and reversal. A private rehearsal on the actual note returned
-an accepted Codex routing proposal. Next, integrate and run the actual
-post-sync review, then verify the original and the resulting managed view.
+an accepted Codex routing proposal. Fedora 45 source
+`27b223b9d00ff23f9f5fa447315c8ad71002115f` passed the mapped local
+lint and full suite (137 tests), exit 0. The installed post-sync service
+then completed a real owner-requested review with one acknowledged
+Codex-managed mirror in the active section. Independent authenticated
+cloud readback matched the applied journal, preserved the original
+source ID, content and location, and preserved both existing automatic
+backlinks. The owner-private ledger records the new managed mirror.
+The post-write snapshot was also checked for idempotence in the daily
+and Codex planners. The force marker was consumed, the transaction is
+clear and the existing timer and capture bridge remain active.
+
+Next action: regular hybrid maintenance on the existing timer. No
+additional manual rearrangement is necessary for the verified note.
