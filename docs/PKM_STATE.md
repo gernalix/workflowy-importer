@@ -59,8 +59,17 @@ projection, bridge, cache, schedulers and other consumers retain their owners.
   those sequences, measurements and repeats at different times. No online
   action is inferred from a proposal. All evidence stays in private state.
 
+- A second offline test advanced a synthetic copy across 31 simulated days,
+  this time feeding every result to the next review. After the initial pass
+  and a user edit, later passes had no remaining work. Both candidates were
+  protected before expiry and when unconfirmed. Reversing the confirmed local
+  expiry restored the full outline. This is a simulated clock.
+- Paired copies restore locally. A local pair uses an existing authenticated
+  file inventory and records no independent proof of live routing. Missing or
+  changed file evidence stops generation. No unattended cloud writer exists.
+
 ## Next action
 
-Complete backup and ownership safeguards, document the existing sync as
-the proposed trigger and validate the final source on Fedora. Do not
-schedule, enable permanent writes, or repeat the cutover.
+Document the tested paths, source boundaries and proposed integration with
+existing sync. Verify and integrate on Fedora. Do not schedule, enable
+permanent writes or repeat the cutover.

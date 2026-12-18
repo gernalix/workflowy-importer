@@ -8,7 +8,7 @@ from pathlib import Path
 
 from workflowy_importer.pkm_backup import RecoveryError, index
 from workflowy_importer.pkm_review import (
-    changes, eligible_for_merge, managed_reference, reference_topic, route, suggest,
+    changes, eligible_for_merge, managed_reference, ownership, reference_topic, route, suggest,
 )
 from workflowy_importer.pkm_sandbox import (
     DAY, Draft, empty_workspace, exclusive, rehearse, transition,
@@ -70,7 +70,13 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(route(dentist, ["health", "learning", "decision"]), "active")
         for value in ("Devo prenotare la visita?", "Devo dire che è stato bello"):
             self.assertIsNone(route({**dentist, "name": value}, ["action", "health"]))
+        for value in ("Ho chiesto il preventivo, mi devono rispondere",
+                      "Sto aspettando una conferma", "Rinnovare la tessera della biblioteca"):
+            self.assertEqual(route({**dentist, "name": value}, ["everyday"]), "active")
+        for value in ("Non aspetto più una risposta", "Ho ricevuto la conferma"):
+            self.assertIsNone(route({**dentist, "name": value}, ["waiting"]))
         guide = sample()[10]
+        self.assertEqual(route(guide, ["technical", "health", "waiting"]), "reference")
         self.assertEqual(reference_topic(guide, ["decision", "howto"]), "howto")
         self.assertIsNone(reference_topic(guide, ["decision"]))
 
@@ -193,6 +199,73 @@ class PlannerTests(unittest.TestCase):
             draft.move(key(11), m)
         self.assertEqual(index(transition(list(draft.by.values()), draft.plan(), undo=True)),
                          index(rows))
+
+    def test_correct_owned_mirror_only_with_exact_before_image(self):
+        rows = sample()
+        draft = Draft(rows, NOW)
+        m = draft.mirror(key(11), ROOTS["active"])
+        expected = draft.by[m]
+        with self.assertRaises(RecoveryError):
+            draft.correct_mirror(m, key(9), expected={})
+        with self.assertRaises(RecoveryError):
+            draft.move(m, key(11))
+        draft.correct_mirror(m, key(9), expected=expected)
+        self.assertEqual(draft.by[m]["data"]["mirror"]["origin_id"], key(9))
+        self.assertEqual(draft.by[m]["name"], draft.by[key(9)]["name"])
+        self.assertNotIn("mirror", draft.by[key(11)]["data"])
+        self.assertEqual(draft.by[key(9)]["data"]["mirror"]["mirror_ids"], [m])
+        self.assertEqual(index(transition(list(draft.by.values()), draft.plan(), undo=True)),
+                         index(rows))
+
+    def test_relocate_owned_view_without_copying_or_changing_a_manual_view(self):
+        rows = sample()
+        plan = review(rows)
+        after = transition(rows, plan)
+        ledger = ownership(after, plan)
+        by = index(after)
+        view, = by[key(9)]["data"]["mirror"]["mirror_ids"]
+        draft = Draft(after, NOW+DAY)
+        draft.edit(key(9), name="Guida per organizzare le prossime visite")
+        edited = list(draft.by.values())
+        with self.assertRaises(RecoveryError):
+            ownership(edited, plan)
+        args = (edited, ROOTS, NOW+2*DAY, {"day"}, {key(9)}, {key(9): ["howto"]}, [])
+        self.assertFalse(suggest(*args)["changes"])
+        changed = suggest(*args, managed=ledger)
+        self.assertEqual(changed["reasons"]["relocated_owned_view"], 1)
+        final = index(transition(edited, changed))
+        self.assertEqual(final[view]["parent_id"], ROOTS["reference"])
+        self.assertEqual(final[key(9)]["parent_id"], key(8))
+        self.assertEqual(len(final), len(edited))
+
+    def test_weekly_backlink_requires_explicit_unique_relation_and_respects_edits(self):
+        rows = sample()
+        a = item(30, 3, 10, "Manutenzione periodica della macchina")
+        b = item(31, 4, 10, "Guida per la manutenzione")
+        b["note"] = "La mia nota #manuale"
+        rows.extend([a, b])
+
+        def week(data, managed=None):
+            return suggest(data, ROOTS, NOW + (7*DAY if managed else 0), {"week"}, set(), {},
+                           [(key(30), key(31), .999)], managed=managed)
+
+        self.assertNotIn("explicit_backlink", week(rows)["reasons"])
+        a["note"] = "https://workflowy.com/#/" + key(31)[-12:]
+        first = week(rows)
+        after = transition(rows, first)
+        ledger = ownership(after, first)
+        note = index(after)[key(31)]["note"]
+        self.assertTrue(note.startswith(b["note"]))
+        self.assertIn(key(30)[-12:], note)
+        self.assertFalse(week(after, ledger)["changes"])
+        index(after)[key(30)]["name"] = "Revisione del motore"
+        update = week(after, ledger)
+        self.assertEqual(update["reasons"]["refreshed_backlink"], 1)
+        self.assertIn("Revisione del motore", index(transition(after, update))[key(31)]["note"])
+        index(after)[key(31)]["note"] += " ho aggiunto del testo"
+        self.assertFalse(week(after, ledger)["changes"])
+        other = {**a, "id": key(32), "priority": 20}
+        self.assertNotIn("explicit_backlink", week(rows + [other])["reasons"])
 
     def test_monthly_architecture_bounded_and_only_empty_managed_categories_retire(self):
         rows = sample()

@@ -16,7 +16,7 @@ from workflowy_importer.api import WorkflowyAPIError, WorkflowyClient
 from workflowy_importer.pkm_backup import (
     RecoveryError, digest, encode, index, private_directory, pull_attachments, save,
 )
-from workflowy_importer.pkm_recovery import NS, reconcile, restore, seal, verify
+from workflowy_importer.pkm_recovery import NS, paired_backup, reconcile, restore, seal, verify
 
 
 def key(i):
@@ -53,6 +53,7 @@ def fixture():
             a["_complete"] = "true"
         if r["id"] in {key(2), key(6)}:
             meta["s3_file_name"] = "same.png"
+            meta["s3_file_object_folder"] = r["id"]
         if r["id"] == key(5):
             meta.update(is_mirror_root=True, original_id=key(2))
             a[NS + "mirror-origin-id"] = key(2)
@@ -131,6 +132,32 @@ class RecoveryTests(unittest.TestCase):
         self.cloud[1]["parent_id"] = key(9)
         with self.assertRaises(RecoveryError):
             reconcile(self.native, self.cloud, [self.cloud[0], self.cloud[2]], self.opml)
+
+    def test_paired_generation_restores_files_without_inventing_route_proof(self):
+        source_hash = self.prepare()
+        backup = self.root / "next-generation"
+        sha = paired_backup(self.cloud, self.folder, backup, evidence=(self.folder, source_hash))
+        receipt = restore(backup, self.root / "isolated", sha)
+        self.assertEqual(receipt["mapped_nodes"], 6)
+        self.assertEqual(receipt["files"], 2)
+        self.assertEqual(receipt["mapped_mirrors"], 1)
+        self.assertFalse(receipt["independent_routes"])
+        self.assertEqual(receipt["isolated_capture_checks"], 0)
+        with self.assertRaises(RecoveryError):
+            paired_backup(self.cloud, self.folder, backup, evidence=(self.folder, source_hash))
+
+    def test_paired_generation_refuses_missing_or_replaced_file(self):
+        source_hash = self.prepare()
+        with self.assertRaises(RecoveryError):
+            paired_backup(self.cloud, self.folder, self.root / "unproven")
+        for field in ("s3_file_object_folder", "s3_file_name"):
+            new = private_directory(self.root / ("native-" + field))
+            _, native, opml = fixture()
+            native[1]["metadata"][field] = "changed"
+            save(new / "stream.jsonl", b"".join(encode(r) for r in native))
+            save(new / "backup.opml", opml)
+            with self.assertRaises(RecoveryError):
+                paired_backup(self.cloud, new, self.root / field, evidence=(self.folder, source_hash))
 
     def test_crossed_order_or_stale_text_detected(self):
         for changed in ("priority", "name", "completed"):

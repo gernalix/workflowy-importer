@@ -84,7 +84,9 @@ class Draft:
 
     def move(self, key, parent, *, quarantine=False):
         n = self.by[key]
-        require(key not in ancestry(self.by, parent), "Move would create a cycle")
+        path = ancestry(self.by, parent)
+        require(key not in path and origin(n) is not None and origin(n) not in path,
+                "Move would create a cycle")
         if n["parent_id"] == parent:
             return
         self._record("quarantine" if quarantine else "move", key,
@@ -106,6 +108,27 @@ class Draft:
             if row != n:
                 self._record("edit", i, {**row, "modifiedAt": self.at})
 
+    def _index_view(self, key, view, *, remove=False):
+        row = self.by[key]
+        data = dict(row["data"])
+        info = dict(data.get("mirror", {}))
+        reverse = list(info.get("mirror_ids", []))
+        if remove:
+            require(reverse.count(view) == 1, "Unproven mirror ownership")
+            reverse.remove(view)
+        else:
+            require(view not in reverse, "Repeated mirror ID")
+            reverse.append(view)
+        if reverse:
+            info["mirror_ids"] = reverse
+        else:
+            info.pop("mirror_ids", None)
+        if info:
+            data["mirror"] = info
+        else:
+            data.pop("mirror", None)
+        self._record("index-mirror", key, {**row, "data": data})
+
     def mirror(self, key, parent):
         require(origin(self.by[key]) == key and parent and key not in ancestry(self.by, parent),
                 "Unsafe mirror destination")
@@ -114,13 +137,30 @@ class Draft:
                 return i
         k = str(uuid.uuid4())
         row = self.by[key]
-        reverse = list(row["data"].get("mirror", {}).get("mirror_ids", []))
-        reverse.append(k)
-        self._record("index-mirror", key, {**row, "data": {**row["data"],
-                     "mirror": {"mirror_ids": reverse}}})
+        self._index_view(key, k)
         self._record("mirror", k, {**row, "id": k, "createdAt": self.at, **self._place(parent),
                      "data": {"layoutMode": row["data"]["layoutMode"], "mirror": {"origin_id": key}}})
         return k
+
+    def correct_mirror(self, view, target, *, expected):
+        """Local model only. An online replacement may receive a new ID."""
+        old = self.by[view]
+        source = origin(old)
+        parent = old["parent_id"]
+        require(old == expected and source and source != view and source != target
+                and origin(self.by[target]) == target and target not in ancestry(self.by, parent),
+                "Unexpected mirror or target")
+        require(not self.files.intersection({view, source, target})
+                and not any((n["parent_id"] == parent and origin(n) == target)
+                            or view[-12:] in links(n) for n in self.by.values()),
+                "Referenced or duplicate view")
+        target_row = self.by[target]
+        self._index_view(source, view, remove=True)
+        self._index_view(target, view)
+        self._record("correct-mirror", view, {**old, **{k: target_row[k] for k in
+                     ("name", "note", "modifiedAt", "completed", "completedAt")},
+                     "data": {"layoutMode": target_row["data"]["layoutMode"],
+                              "mirror": {"origin_id": target}}})
 
     def expire(self, record, *, confirmed=False):
         """Only for an unchanged isolated leaf after its full quarantine. Default is keep."""

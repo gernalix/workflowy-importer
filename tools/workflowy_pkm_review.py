@@ -10,8 +10,10 @@ import tempfile
 import time
 from pathlib import Path
 
-from workflowy_importer.pkm_backup import digest, encode, index, private_directory, require, save
-from workflowy_importer.pkm_recovery import origin
+from workflowy_importer.pkm_backup import (
+    digest, encode, index, private_directory, read_native, require, save,
+)
+from workflowy_importer.pkm_recovery import origin, paired_backup
 from workflowy_importer.pkm_review import changes, signature, suggest, text, validate_roots
 from workflowy_importer.pkm_sandbox import exclusive, rehearse, revision, validate
 from workflowy_pkm_semantic import analyze
@@ -108,7 +110,8 @@ def checkpoint(path, data):
     require(path.read_bytes() == blob, "Checkpoint readback failed")
 
 
-def run(read, roots, state, model, now, zone, *, native=None, managed=None):
+def run(read, roots, state, model, now, zone, *, native=None, managed=None, desktop=None,
+        evidence=None):
     """Rehearse in private state, rechecking the input just before committing the cursor."""
     start = time.monotonic()
     with exclusive(state) as state:
@@ -128,10 +131,24 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None):
             receipt = folder / "receipt.json"
             require(not receipt.is_symlink() and digest(receipt.read_bytes()) == previous["receipt"],
                     "Previous receipt changed")
+            proof = json.loads(receipt.read_bytes())
+            require(proof["backup_sha256"] == previous["backup_sha256"]
+                    and proof["journal_sha256"] == digest((folder / "trial/journal.json").read_bytes()),
+                    "Previous journal changed")
+            if previous["backup_sha256"]:
+                require(digest((folder / "backup/manifest.json").read_bytes())
+                        == previous["backup_sha256"], "Previous backup manifest changed")
         due, touched, removed, new = changes(rows, previous, now, zone)
-        if not due or (native is None and "day" not in due):
+        require(not (desktop and native is not None), "Conflicting Desktop sources")
+        require(not evidence or desktop, "Attachment evidence needs a full pair")
+        if not due or (native is None and not desktop and "day" not in due):
             return {"status": "not_due", "changes": 0, "live_writes": 0,
-                    "awaiting_native": sorted(due) if not native else []}
+                    "awaiting_native": sorted(due) if not native and not desktop else []}
+        folder = Path(tempfile.mkdtemp(prefix=new["clock"]["day"] + "-", dir=state))
+        backup = None
+        if desktop:
+            backup = paired_backup(rows, desktop, folder / "backup", evidence=evidence)
+            native = read_native(folder / "backup")
         if native is None:
             files = set()
             metadata = "not_supplied"
@@ -154,7 +171,6 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None):
             files = {r["id"] for r in native if any(name.startswith("s3_file_")
                                                      for name in r["metadata"])}
             metadata = "paired"
-        folder = Path(tempfile.mkdtemp(prefix=new["clock"]["day"] + "-", dir=state))
         save(folder / "export.json", encode({"nodes": rows}))
         unchanged = previous.get("revision") == revision(by)
         needs_semantics = not unchanged or "week" in due or "month" in due or bool(touched)
@@ -179,17 +195,20 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None):
         require(revision(index(read())) == plan["base"], "Concurrent edit during analysis")
         result = {"status": "dry_run", "live_writes": 0, "due": sorted(due),
                   "effective": sorted(effective), "file_metadata": metadata, "nodes": len(by),
+                  "paired_backup": backup is not None,
                   "touched": len(touched), "removed_from_source": len(removed),
                   "deferred": len(plan["deferred"]), "new_windows": computed,
                   "candidate_pairs": len(pairs), "changes": receipt["steps"],
                   "reasons": plan["reasons"], "rollback": receipt["rollback"],
                   "elapsed_s": round(time.monotonic() - start, 3)}
-        save(folder / "receipt.json", encode(result))
+        proof = dict(result, backup_sha256=backup, journal_sha256=digest(encode(plan)),
+                     previous=previous.get("receipt"))
+        save(folder / "receipt.json", encode(proof))
         # A skipped weekly/monthly pass must remain due. A later paired input can recover it.
         for key in due - effective:
             new["clock"][key] = previous.get("clock", {}).get(key)
         new.update(roots=binding, revision=plan["base"], deferred=plan["deferred"],
-                   generation=folder.name, receipt=digest(encode(result)))
+                   generation=folder.name, receipt=digest(encode(proof)), backup_sha256=backup)
         checkpoint(cursor, new)
         return result
 
@@ -200,7 +219,11 @@ def main():
     source = ap.add_mutually_exclusive_group(required=True)
     source.add_argument("--snapshot", type=Path)
     source.add_argument("--cache", type=Path)
-    ap.add_argument("--native", type=Path)
+    desktop = ap.add_mutually_exclusive_group()
+    desktop.add_argument("--native", type=Path, help="Paired JSONL for file exclusions only")
+    desktop.add_argument("--desktop", type=Path, help="Desktop OPML + JSONL directory for recovery")
+    ap.add_argument("--evidence", type=Path, help="Verified recovery package for attachment bytes")
+    ap.add_argument("--sha256", help="Previously recorded SHA-256 for the evidence manifest")
     ap.add_argument("--bindings", type=Path, required=True)
     ap.add_argument("--state", type=Path, required=True)
     ap.add_argument("--model", type=Path, required=True)
@@ -216,9 +239,11 @@ def main():
         return json.loads(args.snapshot.read_bytes())["nodes"]
 
     bindings = json.loads(args.bindings.read_bytes())
+    require(bool(args.evidence) == bool(args.sha256), "Incomplete attachment evidence")
+    evidence = (args.evidence, args.sha256) if args.evidence else None
     native = [json.loads(row) for row in args.native.open(encoding="utf-8")] if args.native else None
     print(json.dumps(run(read, bindings, private_directory(args.state), args.model, now,
-                         args.zone, native=native)))
+                         args.zone, native=native, desktop=args.desktop, evidence=evidence)))
 
 
 if __name__ == "__main__":

@@ -137,7 +137,7 @@ def inventory(folder: Path) -> dict:
     return entries
 
 
-def inspect(folder: Path):
+def inspect(folder: Path, *, local_pair=False):
     native = read_native(folder)
     get = lambda file: json.loads((folder / file).read_bytes())
     cloud = get("export.json")["nodes"]
@@ -159,6 +159,11 @@ def inspect(folder: Path):
             require(rec["state"] == "unavailable" and rec["deleted"],
                     "Unverified active file")
     require(verified == {p.name for p in (folder / "files").iterdir()}, "Unexpected file scope")
+    stats.update(files=len(verified), unavailable=len(files) - len(verified),
+                 file_bytes=sum(f.get("bytes", 0) for f in files))
+    if local_pair:
+        require(not (folder / "routes.json").exists(), "Local pair has no live routing proof")
+        return dict(stats, independent_routes=False)
     routes = get("routes.json")
     by = index(cloud)
     for name in ("inbox", "calendar", "today"):
@@ -172,17 +177,16 @@ def inspect(folder: Path):
                 "Route child set mismatch")
         if name in ("calendar", "inbox"):
             require(route["native"] == [short_id(target)], "Route identity mismatch")
-    stats.update(files=len(verified), unavailable=len(files) - len(verified),
-                 file_bytes=sum(f.get("bytes", 0) for f in files))
     return stats
 
 
-def seal(folder: Path):
+def seal(folder: Path, *, local_pair=False):
     base = private_directory(folder)
     items = inventory(base)
-    stats = inspect(base)
+    stats = inspect(base, local_pair=local_pair)
     require(items == inventory(base), "Backup changed during checks")
-    save(base / "manifest.json", encode({"format": 1, "inventory": items, "summary": stats}))
+    save(base / "manifest.json", encode({"format": 2 if local_pair else 1,
+                                        "inventory": items, "summary": stats}))
     return verify(base)
 
 
@@ -192,10 +196,65 @@ def verify(base: Path, expected_digest: str | None = None):
     raw = path.read_bytes()
     require(not expected_digest or digest(raw) == expected_digest, "Wrong manifest")
     manifest = json.loads(raw)
-    require(manifest["format"] == 1 and inventory(base) == manifest["inventory"],
+    require(manifest["format"] in (1, 2) and inventory(base) == manifest["inventory"],
             "Backup checksum mismatch")
-    require(inspect(base) == manifest["summary"], "Semantic readback failed")
+    require(inspect(base, local_pair=manifest["format"] == 2) == manifest["summary"],
+            "Semantic readback failed")
     return manifest["summary"]
+
+
+def _file_identity(node):
+    return {name: value for name, value in node["metadata"].items()
+            if name.startswith("s3_file_")}
+
+
+def paired_backup(rows, desktop: Path, destination: Path, *, evidence=None):
+    """Local generation from two already committed inputs. No cache or network writes.
+
+    Reuse bytes only with matching verified attachment identity. Never trust a file
+    because of its display name. New/changed files require fresh authenticated pulls.
+    """
+    out = private_directory(destination)
+    require(not any(out.iterdir()), "Backup destination already used")
+    desktop = desktop.expanduser().absolute()
+    require(desktop == desktop.resolve() and desktop.is_dir()
+            and desktop.stat().st_uid == os.getuid(), "Unexpected Desktop directory")
+    for name in ("stream.jsonl", "backup.opml"):
+        src = desktop / name
+        require(not src.is_symlink() and src.is_file() and src.stat().st_uid == os.getuid(),
+                "Unexpected Desktop backup file")
+        save(out / name, src.read_bytes())
+    native = read_native(out)
+    roots = [n for n in rows if n["parent_id"] is None]
+    reconcile(native, rows, roots, (out / "backup.opml").read_bytes())
+    save(out / "export.json", encode({"nodes": rows}))
+    save(out / "roots.json", encode({"nodes": roots}))
+    records = []
+    files = private_directory(out / "files")
+    attachments = attachment_rows(native)
+    if attachments:
+        require(evidence and evidence[1], "Missing verified attachment source")
+        source, sha = evidence
+        verify(source, sha)
+        original = index(read_native(source))
+        existing = index(json.loads((source / "files.json").read_bytes()))
+        for node in attachments:
+            k = node["id"]
+            require(k in existing and k in original, "New file requires a verified pull")
+            require(node["metadata"].get("s3_file_object_folder") and
+                    _file_identity(original[k]) == _file_identity(node), "Changed file identity")
+            rec = existing[k]
+            if rec["state"] == "verified":
+                data = (source / "files" / k).read_bytes()
+                require(digest(data) == rec["sha256"], "Attachment source changed")
+                save(files / k, data)
+            records.append(rec)
+    save(out / "files.json", encode(records))
+    for name in ("stream.jsonl", "backup.opml"):
+        require((desktop / name).read_bytes() == (out / name).read_bytes(),
+                "Desktop backup changed during pairing")
+    seal(out, local_pair=True)
+    return digest((out / "manifest.json").read_bytes())
 
 
 RECOVERY_SCHEMA = """
@@ -351,7 +410,8 @@ def restore(folder: Path, destination: Path, expected_digest: str):
         os.fchmod(f.fileno(), 0o600)
     native = read_native(folder)
     cloud = json.loads((folder / "export.json").read_bytes())["nodes"]
-    routes = json.loads((folder / "routes.json").read_bytes())
+    routes = ({} if stats.get("independent_routes") is False
+              else json.loads((folder / "routes.json").read_bytes()))
     db = connect(path)
     try:
         db.executescript(RECOVERY_SCHEMA)
@@ -375,7 +435,7 @@ def restore(folder: Path, destination: Path, expected_digest: str):
         database_checks(db)
         verify_file_roundtrip(db, folder)
         mapped = check_replay(db, cloud, native)
-        mapped["isolated_capture_checks"] = exercise_routes(db)
+        mapped["isolated_capture_checks"] = exercise_routes(db) if routes else 0
         require(mapped["mapped_links"] == stats.get("links", 0)
                 and mapped["mapped_mirrors"] == stats.get("resolved_mirrors", 0),
                 "Incomplete remap")

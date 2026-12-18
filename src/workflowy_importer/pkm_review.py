@@ -10,12 +10,18 @@ from zoneinfo import ZoneInfo
 from .links import workflowy_url
 from .pkm_backup import digest, encode, index, require
 from .pkm_recovery import children_of, links, origin
-from .pkm_sandbox import DAY, Draft, ancestry
+from .pkm_sandbox import DAY, Draft, ancestry, transition
 
 ACTION = re.compile(r"^(?:devo |ricordami di |da fare\b|to ?do\b|in attesa di |aspetto (?:la |una )?"
                     r"risposta|mi devono |prenotare |richiamare |contattare |i need to |waiting for )", re.I)
 EXPLICIT_TASK = re.compile(r"^(?:(?:devo |ricordami di )[a-zàèéìòù]+(?:are|ere|ire)\b|"
                            r"in attesa di |da fare[: ]|to ?do[: ]|i need to |waiting for )", re.I)
+PENDING = re.compile(r"(?:^|[,.!;]\s*|\s+e\s+)(?:mi devono (?:ancora )?\w+|"
+                     r"(?:sto )?aspett(?:o|ando) (?:ancora )?(?:una |la |il |un )?"
+                     r"(?:risposta|conferma|consegna|rimborso|preventivo)|"
+                     r"(?:sono )?in attesa di |(?:mi )?resta da |devo ancora )", re.I)
+ERRAND = re.compile(r"^(?:comprare|pagare|inviare|ritirare|rinnovare|chiamare|consegnare|"
+                    r"ordinare|acquistare|restituire|prenotare)\s+", re.I)
 UNCERTAIN = re.compile(r"\?|^(?:devo (?:dire|ammettere|riconoscere) che|come si sta\b)", re.I)
 EVENT = re.compile(r"\b(?:\d{1,2}:\d{2}|\d{2}[./-]\d{2}|\d+\s*(?:mg|cm|kg))\b", re.I)
 REFERENCE_KINDS = {
@@ -23,6 +29,9 @@ REFERENCE_KINDS = {
     "decision": re.compile(r"^(?:ho (?:scelto|deciso)|decisione)\b", re.I),
     "source": re.compile(r"^risorsa\b", re.I),
 }
+EXPLICIT_REFERENCE = re.compile(
+    r"^(?:(?:guida|procedura|istruzioni) (?:per|di|a|al|alla|su|sul|sulla)\b|"
+    r"(?:guida|procedura|istruzioni|risorsa|decisione)\s*[:–-]|ho deciso di |how to )", re.I)
 REFERENCE = re.compile(r"^(?:come (?:fare|si |configurare|usare|ripristinare)|procedura\b|guida\b|"
                        r"ho (?:scelto|deciso) |decisione\b|how to |istruzioni\b|risorsa\b)", re.I)
 OWNER = re.compile(r"\b(?:personalhub|github|gitlab|git|megavault)\b", re.I)
@@ -87,7 +96,35 @@ def managed_reference(draft, key, target, *, old_suffix="", tag=None):
         suffix += (" " if suffix else "\n\n" if note else "") + tag
     if note + suffix != (row["note"] or ""):
         draft.edit(key, note=note + suffix)
+        next(c for c in reversed(draft.changes) if c["id"] == key)["detail"].update(
+            target=target, suffix=suffix)
     return suffix
+
+
+def ownership(rows, plan, previous=None):
+    """Derive a local ownership ledger only after an exact acknowledged readback.
+
+    Dry-run results never count as an acknowledgement on the live account.
+    """
+    transition(rows, plan, undo=True)
+    state = dict(previous or {})
+    for field in ("categories", "views", "references"):
+        state[field] = dict(state.get(field, {}))
+    for c in plan["changes"]:
+        k, n = c["id"], c["after"]
+        if c["kind"] == "create":
+            if n["name"] in TOPICS.values():
+                state["categories"][k] = n["name"]
+            if n["name"] == "Quarantena":
+                state["quarantine"] = k
+        if c["kind"] in {"mirror", "correct-mirror"} or (c["kind"] == "move" and k in state["views"]):
+            state["views"][k] = [origin(n), n["parent_id"]]
+        if c["kind"] == "edit" and "suffix" in c["detail"]:
+            state["references"][k] = dict(c["detail"])
+        if c["kind"] in {"quarantine", "expire"}:
+            for field in ("categories", "views", "references"):
+                state[field].pop(k, None)
+    return state
 
 
 def route(row, signals):
@@ -98,10 +135,13 @@ def route(row, signals):
         return "active"
     if not signals or UNCERTAIN.search(value):
         return None
-    if EXPLICIT_TASK.search(value) or (
+    if EXPLICIT_TASK.search(value) or PENDING.search(value) or (
             ACTION.search(value) and set(signals) & {"action", "waiting", "calendar"}):
         return "active"
-    if REFERENCE.search(value) and set(signals) & {"howto", "decision", "source", "learning"}:
+    if ERRAND.search(value) and set(signals) & {"everyday", "action", "waiting", "finance"}:
+        return "active"
+    if EXPLICIT_REFERENCE.search(value) or (
+            REFERENCE.search(value) and set(signals) & {"howto", "decision", "source", "learning"}):
         return "reference"
     return None
 
@@ -149,6 +189,7 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
     other_owner = {n["id"] for n in rows if OWNER.search(n["name"] + (n["note"] or ""))}
     incoming = {h for n in rows for h in links(n)}
     origins = {origin(n) for n in rows if origin(n) != n["id"]}
+    handles = {k[-12:]: k for k in by}
     managed = dict(managed or {})
     reasons = collections.Counter()
     pending = set()
@@ -220,10 +261,41 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
                 continue
             draft.move(other, bucket(), quarantine=True)
             retained.add(winner)
-            draft.changes[-1]["detail"].update(canonical=winner, expected=digest(encode(by[winner])))
+            draft.changes[-1]["detail"]["canonical"] = winner
             already.add(other)
             reasons["quarantined_candidate"] += 1
             planned += 1
+
+        # A unique, explicit active -> reference link can justify one backlink.
+        # A semantic neighbor on its own cannot justify inventing a relationship.
+        sources = collections.defaultdict(list)
+        for k in sorted(eligible - already):
+            if by[k]["parent_id"] != roots["active"] or by[k]["completed"] or k in origins:
+                continue
+            outgoing = set(links(by[k]))
+            if len(outgoing) == 1:
+                target = handles.get(next(iter(outgoing)))
+                if (target in eligible and target not in already
+                        and by[target]["parent_id"] == roots["reference"]):
+                    sources[target].append(k)
+        for target, candidates in sources.items():
+            if (len(candidates) != 1 or target in origins or by[target]["completed"]
+                    or kids.get(target) or planned >= limit):
+                continue
+            source = candidates[0]
+            old = managed.get("references", {}).get(target, {})
+            suffix = old.get("suffix", "")
+            if old and (old.get("target") != source or not suffix or
+                        not (by[target]["note"] or "").endswith(suffix)):
+                continue
+            if not old and list(links(by[target])):
+                continue
+            size = len(draft.changes)
+            managed_reference(draft, target, source, old_suffix=suffix)
+            if len(draft.changes) > size:
+                reasons["refreshed_backlink" if old else "explicit_backlink"] += 1
+                already.add(target)
+                planned += 1
 
     for n in rows:
         k = n["id"]
@@ -245,8 +317,17 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
                 reasons["inbox_routed" if p else "root_routed"] += 1
             elif (ancestry(by, k)[0] == roots["calendar"] and len(ancestry(by, k)) == 5
                   and not kids.get(k) and not any(origin(child) == k for child in kids.get(dest, []))):
-                draft.mirror(k, dest)
-                reasons["calendar_view"] += 1
+                other = roots["reference"] if dest == roots["active"] else roots["active"]
+                views = [n["id"] for n in kids.get(other, ()) if origin(n) == k]
+                if not views and k not in origins and not n["data"].get("mirror"):
+                    draft.mirror(k, dest)
+                    reasons["calendar_view"] += 1
+                elif (len(views) == 1 and managed.get("views", {}).get(views[0]) == [k, other]
+                      and views[0] not in blocked and views[0][-12:] not in incoming):
+                    draft.move(views[0], dest)
+                    reasons["relocated_owned_view"] += 1
+                else:
+                    continue
             else:
                 continue
         else:
@@ -279,6 +360,12 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
                 draft.move(key, bucket(), quarantine=True)
                 reasons["retire_empty_owned_group"] += 1
                 planned += 1
+    # A retained original can itself acquire a view in this same transaction.
+    # Pin its final, acknowledged image for the later expiry check.
+    for step in draft.changes:
+        if "canonical" in step["detail"]:
+            kept = draft.by[step["detail"]["canonical"]]
+            step["detail"]["expected"] = digest(encode(kept))
     plan = draft.plan()
     plan["reasons"] = dict(reasons)
     plan["deferred"] = sorted(pending)
