@@ -23,6 +23,8 @@ class Fake:
         ident = str(len(self.nodes))
         self.nodes.append(dict(id=ident, parent_id=parent, name=name, note=note))
         return ident
+    def list_nodes(self, parent):
+        return [n.copy() for n in self.nodes if n.get("parent_id") == parent]
     def get_node(self, ident):
         return next(n.copy() for n in self.nodes if n["id"] == ident)
     def update_node(self, ident, name):
@@ -60,6 +62,16 @@ class RegisterTests(unittest.TestCase):
         self.api.nodes.pop()
         with self.assertRaises(ValueError):
             project(self.api,self.db,[self.item],"root",apply=True)
+
+    def test_pending_create_with_normalized_html_reconciles(self):
+        item = Conversation("codex",ID,CUTOFF,"An apostrophe's test")
+        project(self.api,self.db,[item],"root",apply=True)
+        self.api.nodes[-1]["name"] = self.api.nodes[-1]["name"].replace("&#x27;","'")
+        self.db.execute("UPDATE mappings SET node_id='pending' WHERE namespace=? AND external_key=?", (NAMESPACE,item.key))
+        self.db.commit()
+        self.assertEqual(project(self.api,self.db,[item],"root",apply=True)["create"],0)
+        self.assertEqual(len(self.api.nodes),4)
+        self.assertNotEqual(self.db.execute("SELECT node_id FROM mappings WHERE namespace=? AND external_key=?", (NAMESPACE,item.key)).fetchone()[0],"pending")
 
     def test_pending_create_is_not_replayed(self):
         project(self.api,self.db,[self.item],"root",apply=True)

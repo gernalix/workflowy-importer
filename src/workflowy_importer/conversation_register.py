@@ -155,11 +155,13 @@ def _record(db, key, node, name):
                    (NAMESPACE, key, node, json.dumps({"name": name})))
 
 
+def same_name(left, right):
+    # The API canonicalizes HTML entities (e.g. quotes and apostrophes).
+    # Decode once and require exact remainder, including the complete href.
+    return unescape(str(left or "")) == unescape(str(right or ""))
+
+
 def ensure(client, db, nodes, key, parent, name, note, apply, counts):
-    if apply:
-        nodes[:] = client.export_nodes()
-        if not any(str(n["id"]) == parent for n in nodes):
-            raise ValueError("Managed parent changed")
     hits = matching(nodes, note)
     prior = _mapping(db, key)
     if len(hits) > 1:
@@ -172,14 +174,18 @@ def ensure(client, db, nodes, key, parent, name, note, apply, counts):
         if existing.get("parent_id") != parent:
             raise ValueError("Managed node moved; refusing to move or duplicate")
         actual = str(existing.get("name") or "")
-        if actual != name:
-            if not prior or json.loads(prior[1])["name"] != actual:
+        if not same_name(actual, name):
+            if not prior or not same_name(json.loads(prior[1])["name"], actual):
                 raise ValueError("Managed name edited outside the register")
             counts["update"] += 1
             if apply:
+                before = client.get_node(ident)
+                if (before.get("parent_id") != parent or before.get("note") != note
+                        or not same_name(before.get("name"), actual)):
+                    raise ValueError("Managed node changed before update")
                 client.update_node(ident, name=name)
                 observed = client.get_node(ident)
-                if observed.get("name") != name or observed.get("note") != note:
+                if not same_name(observed.get("name"), name) or observed.get("note") != note:
                     raise ValueError("Update readback mismatch")
         if apply:
             _record(db, key, ident, name)
@@ -191,10 +197,14 @@ def ensure(client, db, nodes, key, parent, name, note, apply, counts):
     counts["create"] += 1
     if not apply:
         return None
+    # Check the immediate parent immediately before create; the initial
+    # export detects moved/duplicate markers across the rest of the outline.
+    if matching(client.list_nodes(parent), note):
+        raise ValueError("Concurrent managed create")
     _record(db, key, "pending", name)
     ident = client.create_node(parent, name, note=note)
     observed = client.get_node(ident)
-    if (observed.get("parent_id") != parent or observed.get("name") != name
+    if (observed.get("parent_id") != parent or not same_name(observed.get("name"), name)
             or observed.get("note") != note):
         raise ValueError("Create readback mismatch")
     _record(db, key, ident, name)
@@ -204,8 +214,6 @@ def ensure(client, db, nodes, key, parent, name, note, apply, counts):
 
 def native_day(client, db, nodes, root, day, apply, counts):
     key = f"calendar-date:{day}"
-    if apply:
-        nodes[:] = client.export_nodes()
     parent = day_parent(nodes, root, day)
     prior = _mapping(db, key)
     if parent:
@@ -223,6 +231,8 @@ def native_day(client, db, nodes, root, day, apply, counts):
     # ownership note to the date itself (it may contain other user content).
     label = (f'<time startYear="{day.year}" startMonth="{day.month}" '
              f'startDay="{day.day}">{day:%a, %b} {day.day}, {day.year}</time>')
+    if any(parsed_day(n) == day for n in client.list_nodes(root)):
+        raise ValueError("Concurrent calendar create")
     _record(db, key, "pending", "")
     ident = client.create_node(root, label)
     observed = client.get_node(ident)
@@ -257,7 +267,7 @@ def project(client, db, items, root, *, apply=False):
                 counts["create"] += 1
                 continue
             ensure(client, db, nodes, item.key, section, item.label, item.note, apply, counts)
-        if apply and items:
+        if apply and (counts["create"] or counts["update"]):
             refresh_cache(db, client.export_nodes(), keep_snapshot=False)
     return counts
 

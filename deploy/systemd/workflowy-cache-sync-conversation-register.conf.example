@@ -1,0 +1,4 @@
+# Render @BINDINGS@ with the existing private calendar binding file.
+# Runs on the existing cache timer, not a second scheduler.
+[Service]
+ExecStartPost=-/usr/bin/env PYTHONPATH=%h/projects/workflowy-importer/src /usr/bin/python3 -B -m workflowy_importer.conversation_register --cache %h/.local/share/workflowy-bridge/cache.sqlite3 --bindings @BINDINGS@ --apply
