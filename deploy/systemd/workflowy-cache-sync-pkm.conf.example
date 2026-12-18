@@ -2,4 +2,5 @@
 # Inert example. Render the four placeholders with owner-private settings.
 # Failures in this read-only review must leave the existing cache sync usable.
 [Service]
+ExecStartPost=-/usr/bin/env PYTHONPATH=@WORKTREE@/src /usr/bin/python3 -B @WORKTREE@/tools/workflowy_pkm_review.py --prepare-desktop --cache %h/.local/share/workflowy-bridge/cache.sqlite3 --bindings @BINDINGS@ --state @STATE@ --zone @ZONE@ --desktop-root "%h/Downloads/Workflowy Backup"
 ExecStartPost=-@WORKTREE@/tools/workflowy-semantic --review --cache %h/.local/share/workflowy-bridge/cache.sqlite3 --bindings @BINDINGS@ --state @STATE@ --model %h/.cache/workflowy-semantic-model/multilingual-e5-small --zone @ZONE@ --desktop-root "%h/Downloads/Workflowy Backup"

@@ -68,10 +68,16 @@ projection, bridge, cache, schedulers and other consumers retain their owners.
   file inventory and records no independent proof of live routing. Missing or
   changed file evidence stops generation. No unattended cloud writer exists.
 
+- A natural sync exposed a stale Desktop pair. The review stopped before
+  advancing its cursor. Native readback also showed the direct Calendar/day
+  layout. The optional hook now checks for a matching pair before review and
+  requests one local export if stale. Accept either dated layout without
+  changing the live outline.
+
 ## Next action
 
-Verify the temporary dry-run hook on a natural execution of the existing
-Fedora cache sync. Measure which classifications depend on the local model
+Verify the corrected dry-run hook on the existing Fedora cache sync.
+Measure which classifications depend on the local model
 using an authenticated historical snapshot. Remove the runtime test hook,
 then document evidence and integrate on Fedora. Do not repeat the cutover
 or activate periodic maintenance permanently.

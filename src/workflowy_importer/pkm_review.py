@@ -197,6 +197,7 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
     routes = {}
     groups = collections.defaultdict(list)
     already = set()
+    day_entries = set()
     planned = 0
 
     for n in rows:
@@ -206,9 +207,14 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
         path = ancestry(by, k)
         if path[0] == roots["archive"] or any(a in blocked or a in unsafe for a in path):
             continue
-        if path[0] == roots["calendar"] and (len(path) < 5 or "<time" in n["name"]
-                or not by[path[3]]["name"].strip().startswith("<time ")):
-            continue
+        if path[0] == roots["calendar"]:
+            # Desktop supports both Calendar/day and Calendar/year/month/day.
+            depth = next((i for i in (1, 3) if len(path) > i
+                          and by[path[i]]["name"].strip().startswith("<time ")), None)
+            if depth is None or len(path) <= depth + 1 or "<time" in n["name"]:
+                continue
+            if len(path) == depth + 2:
+                day_entries.add(k)
         if n.get("modifiedAt") is None or n["modifiedAt"] > epoch - quiet_seconds:
             if k in touched:
                 pending.add(k)
@@ -246,8 +252,7 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
             if not (untouched_leaf(a) and untouched_leaf(b)):
                 continue
             # A repeated phrase inside a dated conversation is part of its chronology.
-            if any(path[0] == roots["calendar"] and len(path) != 5
-                   for path in (ancestry(by, a), ancestry(by, b))):
+            if any(ancestry(by, k)[0] == roots["calendar"] and k not in day_entries for k in (a, b)):
                 reasons["chronology_kept"] += 1
                 continue
             if not eligible_for_merge(by[a], by[b], sim):
@@ -315,8 +320,8 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
             if p in {None, roots["inbox"]} and untouched_leaf(k):
                 draft.move(k, dest)
                 reasons["inbox_routed" if p else "root_routed"] += 1
-            elif (ancestry(by, k)[0] == roots["calendar"] and len(ancestry(by, k)) == 5
-                  and not kids.get(k) and not any(origin(child) == k for child in kids.get(dest, []))):
+            elif (k in day_entries and not kids.get(k)
+                  and not any(origin(child) == k for child in kids.get(dest, []))):
                 other = roots["reference"] if dest == roots["active"] else roots["active"]
                 views = [n["id"] for n in kids.get(other, ()) if origin(n) == k]
                 if not views and k not in origins and not n["data"].get("mirror"):

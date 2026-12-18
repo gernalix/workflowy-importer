@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import collections
 import json
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 from workflowy_importer.pkm_backup import (
     digest, encode, index, private_directory, read_native, require, save,
 )
-from workflowy_importer.pkm_recovery import origin, paired_backup
+from workflowy_importer.pkm_recovery import origin, paired_backup, reconcile
 from workflowy_importer.pkm_review import changes, signature, suggest, text, validate_roots
 from workflowy_importer.pkm_sandbox import exclusive, rehearse, revision, validate
 from workflowy_pkm_semantic import analyze
@@ -36,6 +37,58 @@ def latest_desktop_pair(root: Path) -> Path:
     require(len(candidates) == 1 or candidates[0][0] != candidates[1][0],
             "Ambiguous Desktop generation")
     return candidates[0][1]
+
+
+async def prepare_desktop(cache, root, state, roots, zone):
+    """Host preflight only. Request a local Desktop export if a due sync outpaced it."""
+    from workflowy_importer.mcp_client import connect_native, handles, short_id
+    from workflowy_importer.pkm_backup import RecoveryError
+
+    def matches(folder, rows):
+        reconcile(read_native(folder), rows, [n for n in rows if n["parent_id"] is None],
+                  (folder / "backup.opml").read_bytes())
+
+    with exclusive(state):
+        now = int(time.time())
+        rows = cache_input(cache, now)
+        validate_roots(index(rows), roots)
+        cursor = state / "last.json"
+        require(not cursor.is_symlink(), "Indirect cursor")
+        previous = json.loads(cursor.read_bytes()) if cursor.is_file() else {}
+        require(not previous or previous["roots"] == digest(encode([roots, zone])),
+                "Unexpected account")
+        if not changes(rows, previous, now, zone)[0]:
+            return "not_due"
+        require(root == root.resolve() == Path.home() / "Downloads/Workflowy Backup"
+                and root.stat().st_uid == os.getuid(), "Unexpected Desktop root")
+        try:
+            matches(latest_desktop_pair(root), rows)
+            return "already_paired"
+        except RecoveryError:
+            pass
+        async with connect_native() as client:
+            status = await client._call("local_backup_status", {})
+            require(status["on"] and not status["in_progress"] and not status["problems"]
+                    and not status["refuses_to_continue"]
+                    and Path(status["folder"]) / "Workflowy Backup" == root, "Desktop unavailable")
+            top = sorted((n for n in rows if n["parent_id"] is None), key=lambda n: n["priority"])
+            require(handles(await client.seek("root", depth=1, limit=500, truncate=8))
+                    == [short_id(n["id"]) for n in top], "Desktop roots differ")
+            before = set(root.glob("*.manual"))
+            response = await client._session.call_tool("local_backup_now", {})
+            require(not response.isError, "Native export failed")
+            for _ in range(60):
+                status = await client._call("local_backup_status", {})
+                created = set(root.glob("*.manual")) - before
+                if created and not status["in_progress"]:
+                    require(len(created) == 1 and not status["problems"]
+                            and latest_desktop_pair(root) in created, "Unproven export")
+                    matches(next(iter(created)), rows)
+                    require(index(cache_input(cache, int(time.time()))) == index(rows),
+                            "Cache changed during Desktop export")
+                    return "fresh_local_pair"
+                await asyncio.sleep(.5)
+        raise RecoveryError("Local export not confirmed")
 
 
 def cache_input(path: Path, now: int):
@@ -246,7 +299,9 @@ def main():
     ap.add_argument("--sha256", help="Previously recorded SHA-256 for the evidence manifest")
     ap.add_argument("--bindings", type=Path, required=True)
     ap.add_argument("--state", type=Path, required=True)
-    ap.add_argument("--model", type=Path, required=True)
+    ap.add_argument("--model", type=Path)
+    ap.add_argument("--prepare-desktop", action="store_true",
+                    help="Before a due review, refresh stale local Desktop files only")
     ap.add_argument("--zone", required=True)
     ap.add_argument("--at", type=int, help="Local snapshot rehearsal only")
     args = ap.parse_args()
@@ -259,6 +314,14 @@ def main():
         return json.loads(args.snapshot.read_bytes())["nodes"]
 
     bindings = json.loads(args.bindings.read_bytes())
+    if args.prepare_desktop:
+        require(args.cache and args.desktop_root and not args.at,
+                "Desktop preparation requires a real sync")
+        status = asyncio.run(prepare_desktop(args.cache, args.desktop_root, args.state,
+                                             bindings, args.zone))
+        print(json.dumps({"desktop": status, "live_writes": 0}))
+        return
+    require(args.model, "Review requires a local model")
     require(bool(args.evidence) == bool(args.sha256), "Incomplete attachment evidence")
     evidence = (args.evidence, args.sha256) if args.evidence else None
     native = [json.loads(row) for row in args.native.open(encoding="utf-8")] if args.native else None

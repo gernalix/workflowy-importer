@@ -32,6 +32,7 @@ architecture:
   - src/workflowy_importer/cli.py
   - src/workflowy_importer/bridge_cli.py
   - src/workflowy_importer/native_cli.py
+  - tools/workflowy-semantic
   - components/oracle_projection/workflowy_job.py
   important_paths:
   - src/workflowy_importer
@@ -39,6 +40,7 @@ architecture:
   - browser-extension
   - components/oracle_projection
   - docs/START_HERE.md
+  - docs/PKM.md
   - docs/ORACLE_PROJECTION.md
   - tests
   - tools
@@ -168,7 +170,7 @@ references:
   c2: 'Historical-only reference: /home/daniele/projects/codex-roadmap/roadmap.sqlite;
     no lifecycle writes.'
 freshness:
-  reviewed_commit: 689636ef5d0ca5e7f5401585990a7ad18e79daf4
+  reviewed_commit: 4189cbe667979dd67293251000637d1f5b1584f0
   watch_paths:
   - src
   - deploy
