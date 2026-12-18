@@ -290,4 +290,13 @@ remaining mirrors share the canonical subject and children. The linked event
 was still reachable through its original backlink. Later unrelated additions
 did not change any record from the verified post-correction outline.
 
-Next action: regular semantic review on the existing timer.
+## Incremental weekly and monthly decisions
+
+The planner reuses acknowledged per-node decisions, including decisions
+with no edits. It keeps weekly and monthly coverage separate. New comparison
+material can still be matched against previously reviewed items. An unchanged
+outline with no due transition or explicit focus bypasses the remote advisor.
+The installed timer, writer and recovery rules are unchanged.
+
+Next action: verify installed selection against the paired current state.
+Reuse only the independently verified focused decision from the prior review.

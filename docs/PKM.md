@@ -102,7 +102,8 @@ readback requires inspection. Retain all evidence. See [current state](PKM_STATE
 The installed post-sync command uses `--hybrid`. Daily routing still runs
 through the local E5 encoder. The weekly and monthly decisions come from
 the installed, noninteractive, authenticated Codex CLI. A single invocation
-can cover both due periods. The model sees only the projected current active
+can cover both due periods. No eligible changes means no Codex call.
+The model sees only the projected current active
 outline with opaque identifiers. Attachments, known sensitive or credential
 patterns and external-system material are excluded. Rows outside the mutable
 scope can supply limited read-only structural context and sanitized short titles
@@ -135,6 +136,24 @@ receipt stay in private state outside Git. Large requests are split into
 bounded chunks, so cross-chunk relationships may be missed. The model
 does not receive content excluded by the local privacy and context guards.
 
+### Reusing confirmed decisions
+
+The private ownership ledger stores one fingerprint per node and review type.
+Weekly relationships and monthly categorization have independent coverage.
+The planner checks which items reached the advisor. After cloud verification,
+it records the resulting content, completion, location, non-backlink views,
+applicable category membership and owner exclusions as digests. A decision to
+leave an item unchanged counts. A failed turn or deferred operation does not.
+Earlier proposals without coverage data cannot populate the ledger automatically.
+
+The passage of another week or month, incidental timestamps, sibling order
+and incoming automatic backlinks do not reopen classification. Changed inputs,
+the existing age thresholds or an explicit focused request can reopen it.
+A previously reviewed item can appear as a comparison for a new relation or
+as a category destination. Its empty review list prevents a standalone action.
+Neither read-only context nor comparison targets can trigger an advisor call
+on their own. Deletes from the outline are pruned on the next ledger update.
+
 ### Automatic backlink views
 
 Workflowy can expose automatic backlinks as mirror rows beneath an empty
@@ -166,7 +185,7 @@ eligible for repeated relocation under this rule.
 ### Secondary semantic categories
 
 During each monthly review, Codex considers the primary category and existing
-secondary paths of each eligible subject. There is no per-subject quota.
+secondary paths of new or changed eligible subjects. There is no per-subject quota.
 Each additional placement must provide a distinct practical way to find the
 subject. A category must still describe that subject if the other notes
 mentioning it are removed. A transaction or conversation belongs to the event

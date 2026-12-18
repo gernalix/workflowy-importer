@@ -18,6 +18,7 @@ from workflowy_importer.pkm_sandbox import ancestry
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "tools"), *sys.path]):
     import workflowy_pkm_review as runner
     import workflowy_pkm_codex as advisor
+    from workflowy_pkm_live import managed_after
     from workflowy_pkm_semantic import documents, windows
 
 
@@ -109,6 +110,51 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(current["clock"], previous["clock"])
         self.assertIn(key(11), current["deferred"])
         self.assertEqual(runner.changes(self.rows, current, at, ZONE)[0], {"day", "week", "month"})
+
+    def test_completed_noop_skips_codex_until_a_real_change(self):
+        rows = self.rows
+        index(rows)[key(11)]["parent_id"] = ROOTS["reference"]
+        at = NOW + DAY
+        events = [{"type": "item.completed",
+                   "item": {"type": "agent_message", "text": '{"operations":[]}'}},
+                  {"type": "turn.completed"}]
+        proc = SimpleNamespace(returncode=0, stdout="\n".join(map(json.dumps, events)))
+        periods = {"week", "month"}
+        ledger = {}
+
+        def invoke(n, when):
+            path = advisor.advise(rows, ROOTS, when, {key(20)}, ledger, periods, self.root / str(n))
+            return json.loads(path.read_bytes())
+
+        def plan(proposal, when):
+            daily = runner.suggest(rows, ROOTS, when, set(), set(), {}, [], files={key(20)}, managed=ledger)
+            return runner.consolidate(rows, ROOTS, when, {key(20)}, ledger, daily, proposal)
+
+        with patch.object(advisor.subprocess, "run", return_value=proc) as call:
+            proposal = invoke(1, at)
+            self.assertEqual(call.call_count, 1)
+            self.assertEqual(ledger, {})
+            with self.assertRaises(RecoveryError):
+                plan({**proposal, "reviewed": {"week": [], "month": []}}, at)
+            initial = plan(proposal, at)
+            self.assertFalse(initial["changes"])
+            self.assertEqual(initial["codex_reviewed"]["month"], [key(11)])
+            self.assertEqual(ledger, {})
+            ledger = managed_after(rows, initial, {"mapping": {}, "rows": rows}, ledger)
+            for n in (2, 3, 4):
+                when = at + n*32*DAY
+                again = invoke(n, when)
+                self.assertEqual(again["calls"], 0)
+                self.assertFalse(plan(again, when)["changes"])
+            self.assertEqual(call.call_count, 1)
+            index(rows)[key(10)]["note"] = "Una nuova informazione"
+            updated = invoke(5, when)
+            self.assertEqual(call.call_count, 2)
+            self.assertEqual(updated["reviewed"], {"week": [key(10)], "month": []})
+            with patch.object(advisor.subprocess, "run", side_effect=TimeoutError):
+                with self.assertRaises(TimeoutError):
+                    invoke(6, when)
+            self.assertEqual(invoke(7, when)["reviewed"], updated["reviewed"])
 
     def test_reject_crossed_native_snapshot_and_concurrent_edit(self):
         other = copy.deepcopy(self.rows)

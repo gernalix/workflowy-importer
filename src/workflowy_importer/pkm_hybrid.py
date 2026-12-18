@@ -4,6 +4,7 @@ from __future__ import annotations
 import collections
 import copy
 import re
+from bisect import bisect_left
 
 from .pkm_backup import RecoveryError, digest, encode, index, require
 from .pkm_recovery import children_of, links, origin
@@ -272,9 +273,63 @@ def readonly_context(rows, roots, files, actionable, *, omit_links_to=()):
     return context
 
 
+def review_fingerprints(by, kids, keys, managed, at):
+    """Private decision inputs, independent of sync timestamps, ranks and prompt aliases."""
+    automatic = backlink_views(by, kids)
+    views = mirror_locations(by)
+    categories = managed.get("categories", {})
+    excluded = managed.get("excluded_secondary", {})
+    result = {}
+    for key in keys:
+        n = by[key]
+        parent = n["parent_id"]
+        destinations = secondary_destinations(key, by, kids, automatic, views)
+        paths = sorted((p or "", text(by[p]) if p in by else "") for p in destinations)
+        members = []
+        can_retire = False
+        if key in categories:
+            members = sorted((child["id"], origin(child), text(child)) for child in kids.get(key, ()))
+            can_retire = not members and (n.get("modifiedAt") or at) <= at - 90 * DAY
+        result[key] = digest(encode([
+            n["name"], n.get("note") or "", n["data"]["layoutMode"], n["completed"],
+            bool(n.get("completedAt") and n["completedAt"] <= at - 90 * DAY),
+            parent, text(by[parent]) if parent in by else "", paths,
+            sorted(excluded.get(key, ())), members, can_retire,
+        ]))
+    return result
+
+
+def remember_reviews(managed, rows, at, reviewed):
+    """Commit only acknowledged decisions, using real post-write mirror and category IDs."""
+    by = index(rows)
+    keys = {k for group in reviewed.values() for k in group if k in by}
+    stamps = review_fingerprints(by, children_of(rows), keys, managed, at)
+    seen = {}
+    for period in ("week", "month"):
+        previous = managed.get("reviewed", {}).get(period, {})
+        seen[period] = {k: value for k, value in previous.items() if k in by}
+        seen[period].update({k: stamps[k] for k in reviewed.get(period, ()) if k in stamps})
+    return {**managed, "reviewed": seen}
+
+
+def review_scope(by, kids, leaves, labels, managed, at, periods, requested):
+    if requested:
+        return {"month": set(requested)}
+    eligible = {}
+    if "week" in periods:
+        eligible["week"] = leaves
+    if "month" in periods:
+        eligible["month"] = {k for k, item in labels.items()
+                             if item["secondary_subject"] or item["category"] or item["linked_topic"]}
+    stamps = review_fingerprints(by, kids, set().union(*eligible.values()), managed, at)
+    seen = managed.get("reviewed", {})
+    return {p: {k for k in ids if seen.get(p, {}).get(k) != stamps[k]} for p, ids in eligible.items()}
+
+
 def payloads(rows, roots, at, files, managed, periods, *, hints=None):
     hints = hints or {}
-    _, _, _, _, _, aliases, labels = candidates(rows, roots, at, files, managed, requested=hints)
+    by, kids, leaves, cats, _, aliases, labels = candidates(rows, roots, at, files, managed, requested=hints)
+    reverse = {alias: key for key, alias in aliases.items()}
     for key, suggestions in hints.items():
         require(key in labels and labels[key]["secondary_subject"] and isinstance(suggestions, list)
                 and all(isinstance(s, str) and safe_category_label(s) for s in suggestions),
@@ -284,9 +339,44 @@ def payloads(rows, roots, at, files, managed, periods, *, hints=None):
             labels[key]["owner_category_hints"] = suggestions
     if hints:
         require(set(periods) == {"month"}, "Expected a focused monthly review")
-        labels = {key: item for key, item in labels.items() if key in hints or item["category"]}
+    scope = review_scope(by, kids, leaves, labels, managed, at, periods, hints)
+    week, month = scope.get("week", set()), scope.get("month", set())
+    if not (week or month):
+        return [], reverse
+
+    # Older items can be comparison targets for a new relation, never a new
+    # classification just because another row in the outline changed.
+    peers = set(cats) if month else set()
+    if not hints:
+        direct = {roots["active"], roots["reference"]}
+        compare_links = any(by[k]["parent_id"] in direct and not labels[k]["route_only"] for k in week)
+        compare_group = any(by[k]["parent_id"] == roots["reference"] for k in month - cats)
+        changed_categories = month & cats
+        times = collections.defaultdict(list)
+        for k in week:
+            if not labels[k]["route_only"]:
+                times[by[k]["parent_id"]].append(by[k]["createdAt"])
+        for group in times.values():
+            group.sort()
+        for k in leaves - week:
+            parent = by[k]["parent_id"]
+            if labels[k]["route_only"]:
+                continue
+            group = times.get(parent, ())
+            pos = bisect_left(group, by[k]["createdAt"] - 600)
+            if ((compare_links and parent in direct) or (compare_group and parent == roots["reference"])
+                    or parent in changed_categories or (pos < len(group) and group[pos] <= by[k]["createdAt"] + 600)):
+                peers.add(k)
+    records = []
+    for k in week | month | peers:
+        record = dict(labels[k], review=sorted(p for p, ids in scope.items() if k in ids))
+        if k not in month:
+            record["secondary_subject"] = False
+            for name in ("primary_category", "secondary_categories", "excluded_secondary_categories"):
+                record.pop(name, None)
+        records.append(record)
     # Keep siblings together where possible, and bound each request including notes.
-    records = sorted(labels.values(), key=lambda n: (not n["category"], n["parent"], n["id"]))
+    records.sort(key=lambda n: (not n["category"], n["parent"], n["id"]))
     batch = []
     size = 0
     result = []
@@ -298,19 +388,17 @@ def payloads(rows, roots, at, files, managed, periods, *, hints=None):
         batch.append(record)
         size += n
     result.append({"periods": sorted(periods), "items": batch})
+    result = [p for p in result if any(n["review"] for n in p["items"])]
     # Read-only context has no mutable IDs. Bound its size independently of actionable material.
     subjects = {k[-12:] for k, item in labels.items()
                 if "month" in periods and (item["secondary_subject"] or item["linked_topic"])}
-    context = [] if hints else readonly_context(rows, roots, files, labels, omit_links_to=subjects)
-    for i in range(0, len(context), 80):
-        chunk = context[i:i+80]
-        if i // 80 < len(result):
-            result[i//80]["readonly_context"] = chunk
-        else:
-            result.append({"periods": sorted(periods), "items": [], "readonly_context": chunk})
-    if hints:
-        result = [p for p in result if any(n["secondary_subject"] for n in p["items"])]
-    return result, {alias: key for key, alias in aliases.items()}
+    seen = set().union(*managed.get("reviewed", {}).values())
+    context = [] if hints else readonly_context(rows, roots, files, set(labels) | seen,
+                                               omit_links_to=subjects)
+    for i, batch in enumerate(result):
+        if i * 80 < len(context):
+            batch["readonly_context"] = context[i*80:(i+1)*80]
+    return result, reverse
 
 
 def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
@@ -338,6 +426,11 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
         require(periods == {"month"} and not daily["changes"]
                 and all(k in labels and labels[k]["secondary_subject"] for k in requested_secondary),
                 "Invalid focused review")
+    scope = review_scope(by, kids, leaves, labels, managed, proposal["at"], periods, requested_secondary)
+    if "reviewed" in proposal:
+        require(proposal["reviewed"] == {p: sorted(ids) for p, ids in scope.items()}
+                and bool(proposal["calls"]) == any(scope.values()), "Codex review coverage differs")
+    finished = {p: ids.copy() for p, ids in scope.items()}
 
     def bucket(d):
         key = own.get("quarantine")
@@ -400,6 +493,12 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
             src, dst = lookup.get(op["source"]), lookup.get(op["target"])
             members = [lookup.get(k) for k in op["items"]]
             require(len(set(members)) == len(members), "Repeated member")
+            period = "week" if kind in WEEK else "month"
+            subjects = ({src, dst} if kind in {"duplicate", "link", "merge"} else
+                        set(members) if kind in {"topic_group", "group"} else {src})
+            require(subjects & scope[period], "No changed subject or relationship")
+            if kind == "topic_group":
+                require(subjects <= scope[period], "Unchanged linked topic")
             if kind == "duplicate":
                 leaf(src); leaf(dst)
                 a, b = by[src], by[dst]
@@ -501,7 +600,8 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
             added = d.changes[len(draft.changes):]
             require(added, "No effective change")
             if accepted >= limit or len(d.changes) > limit + 2:
-                deferred.add("week" if kind in WEEK else "month")
+                deferred.add(period)
+                finished[period].difference_update(subjects)
                 continue
             d.plan()
         except (RecoveryError, KeyError, TypeError, ValueError):
@@ -515,11 +615,17 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
             used.add(dst)
         if kind == "secondary":
             secondary_written.add(src)
+        if kind == "topic_group":
+            # The newly placed subject still needs its first secondary review.
+            finished[period].difference_update(members)
         draft = d
         reasons["codex_" + kind] += 1
         accepted += 1
     plan = draft.plan()
+    # Older private proposals lack coverage evidence. Never infer it from the outline.
+    plan["codex_reviewed"] = {p: sorted(ids) for p, ids in finished.items()} if "reviewed" in proposal else {}
     plan.update(reasons=dict(reasons), deferred=daily["deferred"],
                 codex={"accepted": accepted, "rejected": rejected, "calls": proposal["calls"],
+                       "reviewed": {p: len(ids) for p, ids in plan["codex_reviewed"].items()},
                        "periods": sorted(periods), "deferred_periods": sorted(deferred)})
     return plan

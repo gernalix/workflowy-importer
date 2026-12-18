@@ -6,7 +6,7 @@ from test_pkm_recovery import item, key
 from workflowy_importer.pkm_backup import index, RecoveryError
 from workflowy_importer.pkm_hybrid import (
     candidates, consolidate, loose_linked_topics, payloads, reference_subjects,
-    secondary_destinations,
+    remember_reviews, secondary_destinations,
 )
 from workflowy_importer.pkm_review import backlink_views, ownership, routing_origins, suggest
 from workflowy_importer.pkm_recovery import children_of, origin
@@ -334,15 +334,82 @@ class HybridTests(unittest.TestCase):
             existing = items[key(40)]["secondary_categories"]
             self.assertEqual(set(existing), set(labels[:2*i]))
             daily = suggest(rows, ROOTS, at, set(), set(), {}, [], managed=managed)
+            requests, lookup = payloads(rows, ROOTS, at, self.files, managed, {"month"})
+            reviewed = sorted(lookup[n["id"]] for p in requests for n in p["items"] if n["review"])
             proposal = {"base": revision(index(rows)), "at": at, "periods": ["month"],
+                        "reviewed": {"month": reviewed},
                         "calls": 1, "operations": [
                             operation("secondary", a[key(40)], "reference", label=label)
                             for label in labels if label not in existing]}
             plan = consolidate(rows, ROOTS, at, self.files, managed, daily, proposal, limit=4)
             self.assertEqual(plan["codex"]["deferred_periods"], ["month"] if i < 2 else [])
+            self.assertEqual(key(40) in plan["codex_reviewed"]["month"], i == 2)
             rows = transition(rows, plan)
             managed = ownership(rows, plan, managed)
+            managed = remember_reviews(managed, rows, at, plan["codex_reviewed"])
         self.assertEqual(len(secondary_destinations(key(40), index(rows), children_of(rows))), 6)
+        requests, lookup = payloads(rows, ROOTS, at + DAY, self.files, managed, {"month"})
+        self.assertNotIn(key(40), [lookup[n["id"]] for p in requests for n in p["items"]])
+
+    def test_decision_survives_timestamps_backlinks_and_unrelated_changes(self):
+        stage = Draft(self._linked_topics_fixture(), NOW - DAY)
+        primary = stage.create(ROOTS["reference"], "Software")
+        stage.move(key(51), primary)
+        rows = list(stage.by.values())
+        state = remember_reviews({"categories": {primary: "Software"}}, rows, NOW,
+                                 {"month": [key(51)]})
+        source = stage.by[key(51)]
+        source.update(modifiedAt=NOW, priority=200)
+        incoming = stage.create(ROOTS["inbox"], f'Nuovo evento <a href="{workflowy_url(key(51))}">qui</a>')
+        stage.mirror(incoming, key(52))
+        stage.create(ROOTS["reference"], "Altra risorsa")
+        rows = list(stage.by.values())
+
+        def due(data, ledger=state, hints=None):
+            requests, lookup = payloads(data, ROOTS, NOW + 100*DAY, (), ledger, {"month"}, hints=hints)
+            return {lookup[n["id"]] for p in requests for n in p["items"] if "month" in n["review"]}
+
+        self.assertNotIn(key(51), due(rows))
+        self.assertEqual(due(rows, hints={key(51): []}), {key(51)})
+        for field in ("name", "note"):
+            updated = copy.deepcopy(rows)
+            index(updated)[key(51)][field] = "Nuovo contenuto"
+            self.assertIn(key(51), due(updated))
+        self.assertIn(key(51), due(rows, {**state, "excluded_secondary": {key(51): [key(54)]}}))
+        stage.mirror(key(51), ROOTS["active"])
+        self.assertIn(key(51), due(list(stage.by.values())))
+
+    def test_prior_item_can_be_compared_without_reclassifying_unrelated_items(self):
+        rows = list(self.rows)
+        at = NOW + DAY
+        prior = [n for n in rows if n["id"] != key(17)]
+        state = remember_reviews({}, prior, at, {"week": [n["id"] for n in prior]})
+        requests, lookup = payloads(rows, ROOTS, at, self.files, state, {"week"})
+        subjects = {lookup[n["id"]]: n["review"] for p in requests for n in p["items"]}
+        self.assertEqual([k for k, due in subjects.items() if due], [key(17)])
+        self.assertEqual(subjects[key(16)], [])
+        a = {k: alias for alias, k in lookup.items()}
+        daily = suggest(rows, ROOTS, at, set(), set(), {}, [], files=self.files, managed=state)
+        proposal = {"base": revision(index(rows)), "at": at, "periods": ["week"], "calls": 1,
+                    "reviewed": {"week": [key(17)]},
+                    "operations": [operation("route", a[key(9)], "active"),
+                                   operation("duplicate", a[key(17)], a[key(16)])]}
+        plan = consolidate(rows, ROOTS, at, self.files, state, daily, proposal)
+        self.assertEqual(plan["codex"]["rejected"], 1)
+        self.assertEqual(plan["reasons"]["codex_duplicate"], 1)
+        self.assertEqual(plan["codex_reviewed"], {"week": [key(17)]})
+
+    def test_time_thresholds_reopen_only_the_affected_decision(self):
+        stage = Draft(self.rows, NOW - 89*DAY)
+        empty = stage.create(ROOTS["reference"], "Cartografia")
+        stage.by[key(15)]["completedAt"] = NOW - 89*DAY
+        rows = list(stage.by.values())
+        ids = list(stage.by)
+        state = remember_reviews({"categories": {empty: "Cartografia"}}, rows, NOW,
+                                 {"week": ids, "month": ids})
+        requests, reverse = payloads(rows, ROOTS, NOW + 2*DAY, self.files, state, {"week", "month"})
+        actual = {reverse[n["id"]]: n["review"] for p in requests for n in p["items"] if n["review"]}
+        self.assertEqual(actual, {empty: ["month"], key(15): ["week"]})
 
     def test_secondary_reuses_existing_category_and_respects_recent_request_scope(self):
         rows = self._linked_topics_fixture()

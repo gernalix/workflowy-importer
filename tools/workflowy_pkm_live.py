@@ -15,6 +15,7 @@ from workflowy_importer.credentials import load_api_key
 from workflowy_importer.pkm_backup import (attachment_rows, digest, encode, index, private_directory,
                                            pull_attachments, read_native, require, save)
 from workflowy_importer.pkm_live import apply, rollback
+from workflowy_importer.pkm_hybrid import remember_reviews
 from workflowy_importer.pkm_recovery import paired_backup, verify
 from workflowy_importer.pkm_review import changes, ownership
 from workflowy_importer.pkm_sandbox import exclusive, transition
@@ -41,7 +42,10 @@ def managed_after(rows, plan, result, managed):
             return {remap(k): remap(v) for k, v in value.items()}
         return value
 
-    return remap(ledger)
+    ledger = remap(ledger)
+    if plan.get("codex_reviewed"):
+        ledger = remember_reviews(ledger, result["rows"], plan["at"], plan["codex_reviewed"])
+    return ledger
 
 
 async def file_evidence(rows, pair, state):
