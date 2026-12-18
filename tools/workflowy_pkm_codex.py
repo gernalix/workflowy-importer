@@ -64,7 +64,9 @@ def advise(rows, roots, now, files, managed, periods, dest):
         cmd = [str(Path.home() / ".local/bin/codex"), "exec", "--ignore-user-config",
                "--ephemeral", "--no-subagents", "--sandbox", "read-only",
                "--disable", "shell_tool", "--disable", "unified_exec",
-               "--disable", "hooks", "-c", 'approval_policy="never"',
+               "--disable", "hooks", "--disable", "apps", "--disable", "plugins",
+               "--disable", "memories", "--disable", "external_agent_memory_import",
+               "--disable", "multi_agent_v2", "-c", 'approval_policy="never"',
                "-c", 'web_search="disabled"', "--skip-git-repo-check",
                "--output-schema", str(schema), "--json", "-"]
         with tempfile.TemporaryDirectory(prefix="codex-work-", dir=folder) as empty:
