@@ -267,11 +267,14 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None, desk
             if codex is not None:
                 require(set(codex["periods"]) == codex_due, "Codex period mismatch")
                 effective |= codex_due
+        daily_limit = max(1, limit // 2) if codex and codex["operations"] else limit
         plan = suggest(rows, roots, now, effective & {"day"} if hybrid else effective,
-                       touched, topics, pairs, files=files, managed=managed, limit=limit)
+                       touched, topics, pairs, files=files, managed=managed, limit=daily_limit)
         if hybrid and codex is not None:
             save(folder / "codex-proposal.json", encode(codex))
             plan = consolidate(rows, roots, now, files, managed or {}, plan, codex, limit=limit)
+            effective -= set(plan["codex"]["deferred_periods"])
+            plan["codex"]["context_items"] = codex.get("context_items", 0)
         if "day" not in effective:
             # A second pass on the same day must not consume unreviewed daily changes.
             plan["deferred"] = sorted(set(plan["deferred"]) | touched)
@@ -299,7 +302,7 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None, desk
         save(folder / "receipt.json", encode(proof))
         # A skipped weekly/monthly pass must remain due. A later paired input can recover it.
         for key in due - effective:
-            new["clock"][key] = previous.get("clock", {}).get(key)
+            new["clock"][key] = None if force else previous.get("clock", {}).get(key)
         new.update(roots=binding, revision=plan["base"], deferred=plan["deferred"],
                    generation=folder.name, receipt=digest(encode(proof)), backup_sha256=backup)
         checkpoint(cursor, new)

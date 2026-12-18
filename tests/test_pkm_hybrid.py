@@ -60,10 +60,23 @@ class HybridTests(unittest.TestCase):
         requests, _ = payloads(self.rows, ROOTS, NOW, self.files, {}, {"week"})
         self.assertNotIn("password sintetica", str(requests))
         self.assertNotIn(key(9), str(requests))
+        for payload in requests:
+            self.assertTrue(all("id" not in row for row in payload.get("readonly_context", [])))
         wrong = {"base": "bad", "at": NOW, "periods": ["week"], "calls": 1,
                  "operations": [operation("route", a[key(9)], "active")]}
         with self.assertRaises(RecoveryError):
             consolidate(self.rows, ROOTS, NOW, self.files, {}, daily, wrong)
+
+
+    def test_readonly_context_redacts_urls_and_never_grants_write_handles(self):
+        row = self.rows[11]
+        row["name"] = '<a href="https://example.test/a?token=abc">Articolo collegato</a>'
+        row["note"] = "Source https://example.test/private"
+        requests, _ = payloads(self.rows, ROOTS, NOW, self.files, {}, {"week"})
+        self.assertNotIn("example.test", str(requests))
+        context = [n for p in requests for n in p.get("readonly_context", [])]
+        self.assertTrue(any(n["title"] == "Articolo collegato" and "id" not in n for n in context))
+        self.assertNotIn(key(12), str(requests))
 
     def test_period_isolation_and_unknown_id(self):
         a, _, daily = self.prepare()

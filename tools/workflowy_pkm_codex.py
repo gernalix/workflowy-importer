@@ -47,7 +47,9 @@ categories overlap, source is redundant, target is retained and items lists ever
 child of source. retire means an owned empty category has been obsolete for at least
 90 days. Never remove real content. No more than ten operations total. For unused fields
 use empty strings or an empty array. All proposals undergo strict local verification.
-Review the following JSON, including the periods requested:
+The readonly_context list gives structural and sanitized title context for
+existing protected material. It has no actionable IDs. Never propose changes to
+those items and do not invent IDs. Review the following JSON, including periods:
 """
 
 
@@ -100,10 +102,12 @@ def advise(rows, roots, now, files, managed, periods, dest):
             require(all(k in visible or k == "" for k in [op["source"], op["target"], *op["items"]]),
                     "Unknown Codex reference")
         operations.extend(output["operations"])
-        calls.append({"items": len(payload["items"]), "proposals": len(output["operations"]),
+        calls.append({"items": len(payload["items"]), "context": len(payload.get("readonly_context", [])),
+                      "proposals": len(output["operations"]),
                       "usage": done[0].get("usage", {})})
         save(folder / f"call-{i:03d}.json", encode(calls[-1]))
     proposal = {"base": revision(index(rows)), "at": now, "periods": sorted(periods),
-                "operations": operations[:10], "calls": len(calls)}
+                "operations": operations[:10], "calls": len(calls),
+                "context_items": sum(c["context"] for c in calls)}
     save(folder / "proposal.json", encode(proposal))
     return folder / "proposal.json"

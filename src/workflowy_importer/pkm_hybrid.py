@@ -92,6 +92,40 @@ def candidates(rows, roots, at, files, managed):
     return by, kids, leaves, cats, direct_days, aliases, labels
 
 
+def readonly_context(rows, roots, files, actionable):
+    """Provide safe structural context even when a row is linked or mirrored."""
+    by = index(rows)
+    kids = children_of(rows)
+    root_ids = set(roots.values())
+    context = []
+    for k, n in by.items():
+        path = ancestry(by, k)
+        if k in root_ids or k in actionable or origin(n) != k or path[0] == roots["archive"]:
+            continue
+        if set(path) & set(files):
+            continue
+        # Strip addresses before evaluating safe, read-only display text. A secret or
+        # sensitive term anywhere in the ancestor path still excludes the row.
+        safe = True
+        title = ""
+        for a in path:
+            row = by[a]
+            raw = (row["name"] or "") + " " + (row.get("note") or "")
+            stripped = re.sub(r"https?://[^\s<>]+", "[link]", raw)
+            if (PRIVATE.search(stripped) or RISK.search(stripped) or OWNER.search(stripped)
+                    or row["data"]["layoutMode"] in PROTECTED_LAYOUTS):
+                safe = False
+                break
+            if a == k:
+                title = re.sub(r"https?://[^\s<>]+", "[link]", text(row))
+        if not safe or not title or len(title) > 400:
+            continue
+        context.append({"area": next((r for r, ident in roots.items() if ident == path[0]), "top"),
+                        "depth": len(path), "title": title, "children": len(kids.get(k, ())),
+                        "mirrored": bool(n["data"].get("mirror", {}).get("mirror_ids"))})
+    return context
+
+
 def payloads(rows, roots, at, files, managed, periods):
     _, _, _, _, _, aliases, labels = candidates(rows, roots, at, files, managed)
     # Keep siblings together where possible, and bound each request including notes.
@@ -107,6 +141,14 @@ def payloads(rows, roots, at, files, managed, periods):
         batch.append(record)
         size += n
     result.append({"periods": sorted(periods), "items": batch})
+    # Read-only context has no mutable IDs. Bound its size independently of actionable material.
+    context = readonly_context(rows, roots, files, labels)
+    for i in range(0, len(context), 80):
+        chunk = context[i:i+80]
+        if i // 80 < len(result):
+            result[i//80]["readonly_context"] = chunk
+        else:
+            result.append({"periods": sorted(periods), "items": [], "readonly_context": chunk})
     return result, {alias: key for key, alias in aliases.items()}
 
 
@@ -128,6 +170,7 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
     own = copy.deepcopy(managed)
     rejected = 0
     accepted = 0
+    deferred = set()
 
     def bucket(d):
         key = own.get("quarantine")
@@ -226,7 +269,10 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
                 target = bucket(d)
                 d.move(src, target, quarantine=True)
             added = d.changes[len(draft.changes):]
-            require(added and len(d.changes) <= limit + 2, "Review write budget exhausted")
+            require(added, "No effective change")
+            if len(d.changes) > limit + 2:
+                deferred.add("week" if kind in WEEK else "month")
+                continue
             d.plan()
         except (RecoveryError, KeyError, TypeError, ValueError):
             rejected += 1
@@ -243,5 +289,5 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
     plan = draft.plan()
     plan.update(reasons=dict(reasons), deferred=daily["deferred"],
                 codex={"accepted": accepted, "rejected": rejected, "calls": proposal["calls"],
-                       "periods": sorted(periods)})
+                       "periods": sorted(periods), "deferred_periods": sorted(deferred)})
     return plan
