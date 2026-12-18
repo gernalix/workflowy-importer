@@ -279,5 +279,15 @@ intent and readback, the updated ledger, subsequent sync and verified Desktop
 backup preserve the evidence. Recreating that view would allocate a new ID.
 No existing note or backlink was removed.
 
-Next action: verify the corrected advisor on the paired outline and check the
-local rejection of attempts to restore the incorrect association.
+Fedora 45 source `6b0b6e9e56ca0f2a79fda1cfc670e968e97f4264` integrated
+locally and pushed to main. `mv-workflow check --mapped --base origin/main
+--expect-head <SHA>` ran lint and all 146 tests, exit 0, PASS_LOCAL.
+The installed advisor completed a focused read-only Codex review on the
+verified pair with no event context and no proposed changes. The private
+prompt digest matched. The planner rejected the corrected association by
+both its category ID and its name. Independent API readback confirmed the
+remaining mirrors share the canonical subject and children. The linked event
+was still reachable through its original backlink. Later unrelated additions
+did not change any record from the verified post-correction outline.
+
+Next action: regular semantic review on the existing timer.
