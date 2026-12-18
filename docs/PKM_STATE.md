@@ -18,8 +18,19 @@ projection, bridge, cache, schedulers and other consumers retain their owners.
 - No reset, cloud edits, new schedules or activation have been authorized.
   The original outline must remain intact pending an explicit decision.
 
+- The manual native pair matched the independent copy. Two cloud exports
+  agreed. The offline rehearsal reconstructed the full current snapshot in a
+  separate SQLite database and verified ordered siblings, mirror origins,
+  known link targets and attachment bytes on readback. The original, previous
+  evidence and repaired derivatives are kept separate. Missing origins, broken
+  links and previously deleted files prevent an exact live recreation claim.
+- The local encoder covered the current outline without network access.
+  Reprocessing identical input encoded zero new windows. Similarity alone
+  cannot establish intent or authorize a change.
+- Fedora offline validation: run `mv-workflow check --mapped --base origin/main`
+  on the checkpoint. The private validation receipt names the exact SHA.
+
 ## Next action
 
-Check attachment bytes, reconcile native and API structures, and rehearse
-a complete isolated reconstruction. Record exceptions privately before
-considering any change to the live outline.
+Evaluate daily, weekly and monthly proposals and reversible operations on the
+isolated copy. Keep all live writes disabled pending an explicit decision.

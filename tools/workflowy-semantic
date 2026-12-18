@@ -66,6 +66,10 @@ if [[ ! -d $packages || ! -f $lock || ! -O $packages || ! -O $lock ]]; then
 fi
 if [[ ${1-} == --check-runtime && $# == 1 ]]; then
     set -- -c "$probe"
+elif [[ ${1-} == --pkm ]]; then
+    shift
+    packages="$packages:$tools_dir:$tools_dir/../src"
+    set -- "$tools_dir/workflowy_pkm_semantic.py" "$@"
 else
     set -- "$tools_dir/workflowy_semantic_discover.py" "$@"
 fi

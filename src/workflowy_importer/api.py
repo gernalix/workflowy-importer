@@ -168,7 +168,7 @@ class WorkflowyClient:
         self,
         node_id: str,
         parent_id: str,
-        position: str = "top",
+        position: str | int = "top",
     ) -> None:
         self._request(
             "POST",
@@ -177,7 +177,7 @@ class WorkflowyClient:
                 "parent_id": parent_id,
                 "position": position,
             },
-            retry_safe=True,
+            retry_rate_limited=True,
         )
 
     def mirror_node(
