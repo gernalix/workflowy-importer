@@ -1,0 +1,230 @@
+"""Unattended dry-run consumer. Reads the existing cache or an isolated snapshot only."""
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import os
+import sqlite3
+import tempfile
+import time
+from pathlib import Path
+
+from workflowy_importer.pkm_backup import digest, encode, index, private_directory, require, save
+from workflowy_importer.pkm_recovery import origin
+from workflowy_importer.pkm_review import changes, signature, suggest, text, validate_roots
+from workflowy_importer.pkm_sandbox import exclusive, rehearse, revision, validate
+from workflowy_pkm_semantic import analyze
+
+
+def cache_input(path: Path, now: int):
+    """Use a snapshot committed by sync. No CREATE, ATTACH, writes or vault access."""
+    require(path.is_file() and not path.is_symlink(), "Cache not available")
+    db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        snap = db.execute("SELECT captured_at,node_count,payload_json FROM snapshots "
+                          "ORDER BY captured_at DESC LIMIT 1").fetchone()
+        require(snap and 0 <= now - snap[0] <= 3600, "Absent, stale or future snapshot")
+        rows = json.loads(snap[2])
+        require(len(index(rows)) == snap[1], "Snapshot count mismatch")
+        current = {i: json.loads(raw) for i, raw in db.execute("SELECT id,raw_json FROM nodes")}
+        require(current == index(rows), "Cache was not committed as a single outline")
+        return rows
+    finally:
+        db.close()
+
+
+def neighbors(rows, vectors, kinds):
+    """Block by sibling group first. Keep exact repeats even when they are not top-k."""
+    import numpy as np
+    parents = collections.defaultdict(list)
+    for i, n in enumerate(rows):
+        if kinds[i] == "text" and origin(n) == n["id"] and len(text(n)) >= 15:
+            parents[n["parent_id"]].append(i)
+    for members in parents.values():
+        if len(members) < 2:
+            continue
+        found = set()
+        sigs = {}
+        for i in members:
+            sig = signature(rows[i])
+            if sig in sigs:
+                found.add((sigs[sig], i))
+            else:
+                sigs[sig] = i
+        matrix = vectors[members]
+        for offset in range(0, len(members), 128):
+            sim = matrix[offset:offset+128] @ matrix.T
+            for j, scores in enumerate(sim):
+                i = members[offset+j]
+                k = min(len(scores), 5)
+                for x in np.argpartition(scores, -k)[-k:]:
+                    b = members[x]
+                    if b != i and scores[x] >= 0.93:
+                        found.add(tuple(sorted((i, b))))
+        for a, b in sorted(found):
+            yield rows[a]["id"], rows[b]["id"], round(float(vectors[a] @ vectors[b]), 6)
+
+
+def classify(rows, path, weekly):
+    import numpy as np
+    with np.load(path, allow_pickle=False) as data:
+        ids = data["ids"].tolist()
+        vec = data["vectors"]
+        kinds = data["kinds"]
+        query = data["probe_vectors"]
+        labels = data["probes"].tolist()
+    require(ids == [n["id"] for n in rows] and np.isfinite(vec).all(),
+            "Invalid semantic frame")
+    scores = vec @ query.T
+    valid = kinds == "text"
+    # Per-probe centering prevents a single broadly worded intent dominating a large corpus.
+    if valid.sum() >= 8:
+        scores -= scores[valid].mean(axis=0)
+    top = np.argsort(scores, axis=1)[:, -4:][:, ::-1]
+    topics = {key: [labels[j] for j in top[i]] for i, key in enumerate(ids) if valid[i]}
+    return topics, list(neighbors(rows, vec, kinds)) if weekly else []
+
+
+def checkpoint(path, data):
+    blob = encode(data)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        f.write(blob)
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.replace(tmp, path)
+        fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        tmp.unlink(missing_ok=True)
+    require(path.read_bytes() == blob, "Checkpoint readback failed")
+
+
+def run(read, roots, state, model, now, zone, *, native=None, managed=None):
+    """Rehearse in private state, rechecking the input just before committing the cursor."""
+    start = time.monotonic()
+    with exclusive(state) as state:
+        rows = read()
+        by = index(rows)
+        validate(by)
+        validate_roots(by, roots)
+        binding = digest(encode([roots, zone]))
+        cursor = state / "last.json"
+        require(not cursor.is_symlink(), "Indirect cursor")
+        previous = json.loads(cursor.read_bytes()) if cursor.is_file() else {}
+        require(not previous or previous["roots"] == binding, "Account or binding changed")
+        if previous:
+            folder = state / previous["generation"]
+            require(folder.parent == state and not folder.is_symlink() and folder.is_dir()
+                    and folder.name not in (".", ".."), "Unexpected generation")
+            receipt = folder / "receipt.json"
+            require(not receipt.is_symlink() and digest(receipt.read_bytes()) == previous["receipt"],
+                    "Previous receipt changed")
+        due, touched, removed, new = changes(rows, previous, now, zone)
+        if not due or (native is None and "day" not in due):
+            return {"status": "not_due", "changes": 0, "live_writes": 0,
+                    "awaiting_native": sorted(due) if not native else []}
+        if native is None:
+            files = set()
+            metadata = "not_supplied"
+        else:
+            require(index(native).keys() == by.keys(), "Native snapshot is not paired")
+            for n in native:
+                row = by[n["id"]]
+                require((n["parent_id"] if n["depth"] else None) == row["parent_id"],
+                        "Desktop path changed")
+                if origin(row) == n["id"]:
+                    require(all((n.get(k) or "") == (row.get(k) or "") for k in ("name", "note"))
+                            and bool(n.get("completed_at")) == row["completed"]
+                            and n["metadata"].get("layout_mode", "bullets") == row["data"]["layoutMode"]
+                            and not n["metadata"].get("is_mirror_root"),
+                            "Desktop content changed")
+                else:
+                    require(n["metadata"].get("is_mirror_root") and
+                            origin(row) in (None, n["metadata"].get("original_id")),
+                            "Desktop mirror changed")
+            files = {r["id"] for r in native if any(name.startswith("s3_file_")
+                                                     for name in r["metadata"])}
+            metadata = "paired"
+        folder = Path(tempfile.mkdtemp(prefix=new["clock"]["day"] + "-", dir=state))
+        save(folder / "export.json", encode({"nodes": rows}))
+        unchanged = previous.get("revision") == revision(by)
+        needs_semantics = not unchanged or "week" in due or "month" in due or bool(touched)
+        if needs_semantics:
+            stats = analyze(folder / "export.json", state / "vectors.sqlite3", folder, model, {}, 3)
+            topics, pairs = classify(rows, folder / "vectors.npz", "week" in due)
+            save(folder / "signals.json", encode({"topics": topics, "pairs": pairs}))
+            computed = stats["computed"]
+        else:
+            topics, pairs, computed = {}, [], 0
+        # The API omits attachment metadata. An unpaired snapshot must not propose destructive work.
+        effective = due if metadata == "paired" else due - {"week", "month"}
+        plan = suggest(rows, roots, now, effective, touched, topics, pairs,
+                       files=files, managed=managed)
+        if "day" not in effective:
+            # A second pass on the same day must not consume unreviewed daily changes.
+            plan["deferred"] = sorted(set(plan["deferred"]) | touched)
+        if metadata != "paired":
+            require(all(c["kind"] in {"move", "mirror", "index-mirror"} for c in plan["changes"]),
+                    "No file evidence")
+        receipt = rehearse(rows, plan, folder / "trial")
+        require(revision(index(read())) == plan["base"], "Concurrent edit during analysis")
+        result = {"status": "dry_run", "live_writes": 0, "due": sorted(due),
+                  "effective": sorted(effective), "file_metadata": metadata, "nodes": len(by),
+                  "touched": len(touched), "removed_from_source": len(removed),
+                  "deferred": len(plan["deferred"]), "new_windows": computed,
+                  "candidate_pairs": len(pairs), "changes": receipt["steps"],
+                  "reasons": plan["reasons"], "rollback": receipt["rollback"],
+                  "elapsed_s": round(time.monotonic() - start, 3)}
+        save(folder / "receipt.json", encode(result))
+        # A skipped weekly/monthly pass must remain due. A later paired input can recover it.
+        for key in due - effective:
+            new["clock"][key] = previous.get("clock", {}).get(key)
+        new.update(roots=binding, revision=plan["base"], deferred=plan["deferred"],
+                   generation=folder.name, receipt=digest(encode(result)))
+        checkpoint(cursor, new)
+        return result
+
+
+def main():
+    os.umask(0o077)
+    ap = argparse.ArgumentParser(description=__doc__)
+    source = ap.add_mutually_exclusive_group(required=True)
+    source.add_argument("--snapshot", type=Path)
+    source.add_argument("--cache", type=Path)
+    ap.add_argument("--native", type=Path)
+    ap.add_argument("--bindings", type=Path, required=True)
+    ap.add_argument("--state", type=Path, required=True)
+    ap.add_argument("--model", type=Path, required=True)
+    ap.add_argument("--zone", required=True)
+    ap.add_argument("--at", type=int, help="Local snapshot rehearsal only")
+    args = ap.parse_args()
+    require(not args.cache or args.at is None, "Clock injection forbidden for cache input")
+    now = args.at if args.at is not None else int(time.time())
+
+    def read():
+        if args.cache:
+            return cache_input(args.cache, int(time.time()))
+        return json.loads(args.snapshot.read_bytes())["nodes"]
+
+    bindings = json.loads(args.bindings.read_bytes())
+    native = [json.loads(row) for row in args.native.open(encoding="utf-8")] if args.native else None
+    print(json.dumps(run(read, bindings, private_directory(args.state), args.model, now,
+                         args.zone, native=native)))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        # Never pass file contents, paths or model/provider messages to service logs.
+        print(json.dumps({"status": "blocked", "type": type(exc).__name__, "live_writes": 0}))
+        raise SystemExit(2) from None

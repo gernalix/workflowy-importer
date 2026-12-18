@@ -47,9 +47,10 @@ def validate(by):
 class Draft:
     """Track only changed rows, with exact before/after images. IDs here are synthetic."""
 
-    def __init__(self, rows, at):
+    def __init__(self, rows, at, *, files=()):
         self.by = index(copy.deepcopy(rows))
         validate(self.by)
+        self.files = set(files)
         self.base = revision(self.by)
         self.at = at
         self.changes = []
@@ -87,7 +88,7 @@ class Draft:
         if n["parent_id"] == parent:
             return
         self._record("quarantine" if quarantine else "move", key,
-                     {**n, **self._place(parent)}, **({"until": self.at + 30 * DAY}
+                     {**n, **self._place(parent)}, **({"since": self.at, "until": self.at + 30 * DAY}
                                                       if quarantine else {}))
 
     def edit(self, key, *, name=None, note=None, layout=None):
@@ -113,6 +114,10 @@ class Draft:
                 return i
         k = str(uuid.uuid4())
         row = self.by[key]
+        reverse = list(row["data"].get("mirror", {}).get("mirror_ids", []))
+        reverse.append(k)
+        self._record("index-mirror", key, {**row, "data": {**row["data"],
+                     "mirror": {"mirror_ids": reverse}}})
         self._record("mirror", k, {**row, "id": k, "createdAt": self.at, **self._place(parent),
                      "data": {"layoutMode": row["data"]["layoutMode"], "mirror": {"origin_id": key}}})
         return k
@@ -121,9 +126,15 @@ class Draft:
         """Only for an unchanged isolated leaf after its full quarantine. Default is keep."""
         key = record["id"]
         require(confirmed and record["kind"] == "quarantine" and
+                record["detail"]["until"] >= record["detail"]["since"] + 30 * DAY and
                 self.at >= record["detail"]["until"] and record["after"] == self.by.get(key),
                 "Quarantine still protected")
-        require(not self.by[key]["data"].get("mirror") and not self.by[key]["note"],
+        if "canonical" in record["detail"]:
+            kept = self.by.get(record["detail"]["canonical"])
+            require(kept and digest(encode(kept)) == record["detail"]["expected"],
+                    "Canonical copy changed or missing")
+        require(key not in self.files and not self.by[key]["data"].get("mirror")
+                and not self.by[key]["note"],
                 "Referenced or annotated node")
         require(not any(n["parent_id"] == key or (origin(n) == key and n["id"] != key)
                         or key[-12:] in links(n) for n in self.by.values()),
@@ -158,7 +169,8 @@ def transition(rows, plan, *, undo=False):
 @contextmanager
 def exclusive(directory: Path):
     folder = private_directory(directory)
-    with (folder / "writer.lock").open("a") as f:
+    fd = os.open(folder / "writer.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as f:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield folder
 

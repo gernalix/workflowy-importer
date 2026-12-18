@@ -48,7 +48,19 @@ projection, bridge, cache, schedulers and other consumers retain their owners.
   `mv-workflow check --mapped --base origin/main --expect-head <SHA>`,
   lint and test_full exit 0, PASS_LOCAL. Remote account evidence is private.
 
+### Maintenance rehearsal
+
+- The read-only consumer ran once against a fresh local cache. No changes were
+  proposed for the empty layout. Six isolated invocations with the local model
+  covered a new day, a repeat on the same day, a changed note, an unchanged
+  day and week/month boundaries. Reversal and the final rows were checked.
+- A rehearsal on the private historical snapshot revealed that identical
+  lines inside conversations are unsafe to treat as duplicates. Protect
+  those sequences, measurements and repeats at different times. No online
+  action is inferred from a proposal. All evidence stays in private state.
+
 ## Next action
 
-Finish unattended offline rehearsal using the existing sync as the proposed
-trigger. Do not schedule, enable permanent writes, or repeat the cutover.
+Complete backup and ownership safeguards, document the existing sync as
+the proposed trigger and validate the final source on Fedora. Do not
+schedule, enable permanent writes, or repeat the cutover.

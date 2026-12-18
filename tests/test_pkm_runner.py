@@ -1,0 +1,127 @@
+"""Offline driver checks. No optional model packages, network, credentials or services."""
+from __future__ import annotations
+
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from test_pkm_review import DAY, NOW, ROOTS, ZONE, index, key, sample
+from workflowy_importer.cache import connect, refresh_cache
+from workflowy_importer.pkm_backup import RecoveryError
+from workflowy_importer.pkm_sandbox import ancestry
+
+with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "tools"), *sys.path]):
+    import workflowy_pkm_review as runner
+    from workflowy_pkm_semantic import documents, windows
+
+
+def native_rows(rows):
+    by = index(rows)
+    return [{"id": n["id"], "name": n["name"], "note": n["note"],
+             "depth": len(ancestry(by, n["id"])) - 1, "parent_id": n["parent_id"] or "None",
+             "metadata": {"s3_file_name": "example.png"} if n["id"] == key(20) else {},
+             "completed_at": n["completedAt"]} for n in rows]
+
+
+class ConsumerTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.rows = sample()
+
+    def drive(self, at=NOW, *, read=None, paired=True):
+        topics = {key(i): ["action", "howto"] for i in [9, 10, 11, 20, 21]}
+        pairs = [(key(16), key(17), 1.)]
+        with patch.object(runner, "analyze", return_value={"computed": 1}), \
+                patch.object(runner, "classify", return_value=(topics, pairs)):
+            return runner.run(read or (lambda: self.rows), ROOTS, self.root, self.root / "model",
+                              at, ZONE, native=native_rows(self.rows) if paired else None)
+
+    def test_one_run_per_period_backup_then_reversal(self):
+        result = self.drive()
+        self.assertEqual(result["status"], "dry_run")
+        self.assertTrue(result["rollback"])
+        self.assertEqual(result["live_writes"], 0)
+        self.assertEqual(result["deferred"], 1)
+        cursor = self.root / "last.json"
+        initial = cursor.read_bytes()
+        run = self.root / json.loads(initial)["generation"]
+        for file in ("export.json", "receipt.json", "trial/before.json",
+                     "trial/journal.json", "trial/after.json"):
+            self.assertEqual((run / file).stat().st_mode & 0o777, 0o400)
+        self.assertEqual(json.loads((run / "export.json").read_bytes())["nodes"], self.rows)
+        self.assertEqual(self.drive(NOW+1)["status"], "not_due")
+        self.assertEqual(initial, cursor.read_bytes())
+        self.assertEqual(self.drive(NOW+DAY)["touched"], 1)
+        self.assertEqual(self.drive(NOW+2*DAY)["new_windows"], 0)
+        self.assertEqual(self.drive(NOW+8*DAY)["effective"], ["day", "week"])
+        self.assertEqual(self.drive(NOW+32*DAY)["effective"], ["day", "month", "week"])
+
+    def test_deferred_week_month_can_resume_without_losing_new_daily_edits(self):
+        self.assertEqual(self.drive(paired=False)["effective"], ["day"])
+        self.assertEqual(self.drive(NOW+100, paired=False)["awaiting_native"], ["month", "week"])
+        self.rows[9]["note"] = "Un altro dettaglio"
+        resumed = self.drive(NOW+200)
+        self.assertEqual(resumed["effective"], ["month", "week"])
+        self.assertEqual(resumed["deferred"], 2)
+        self.assertEqual(self.drive(NOW+DAY)["touched"], 2)
+
+    def test_reject_crossed_native_snapshot_and_concurrent_edit(self):
+        other = copy.deepcopy(self.rows)
+        other[10]["note"] = "Conflitto"
+        with self.assertRaises(RecoveryError):
+            self.drive(read=lambda: other)
+        reads = iter([self.rows, other])
+        with self.assertRaises(RecoveryError):
+            self.drive(read=lambda: next(reads))
+        self.assertFalse((self.root / "last.json").exists())
+        self.assertEqual(self.drive()["touched"], len(self.rows))
+
+    def test_previous_receipt_corruption_blocks_new_runs(self):
+        self.drive()
+        cursor = self.root / "last.json"
+        previous = cursor.read_bytes()
+        receipt = self.root / json.loads(previous)["generation"] / "receipt.json"
+        receipt.unlink()
+        receipt.write_text("{}")
+        with self.assertRaises(RecoveryError):
+            self.drive(NOW+DAY)
+        self.assertEqual(cursor.read_bytes(), previous)
+
+    def test_cache_snapshot_age_integrity_and_read_only(self):
+        path = self.root / "cache.sqlite3"
+        db = connect(path)
+        self.addCleanup(db.close)
+        with patch("workflowy_importer.cache.time.time", return_value=NOW):
+            refresh_cache(db, self.rows)
+        before = path.read_bytes()
+        self.assertEqual(runner.cache_input(path, NOW + 30), self.rows)
+        for t in (NOW-1, NOW+3601):
+            with self.assertRaises(RecoveryError):
+                runner.cache_input(path, t)
+        self.assertEqual(path.read_bytes(), before)
+        with db:
+            db.execute("DELETE FROM nodes WHERE id=?", (key(10),))
+        with self.assertRaises(RecoveryError):
+            runner.cache_input(path, NOW+1)
+        with self.assertRaises(RecoveryError):
+            runner.cache_input(self.root / "no-cache", NOW)
+        self.assertFalse((self.root / "no-cache").exists())
+
+    def test_full_windows_for_long_unbroken_text_and_low_score_ocr_exclusion(self):
+        tokenizer = SimpleNamespace(encode=lambda s: SimpleNamespace(ids=list(s)))
+        long = "αβγ求" * 1500
+        parts = list(windows(long, tokenizer))
+        self.assertTrue(all(len(piece) <= 96 for piece in parts))
+        self.assertEqual("".join(p.removeprefix("passage: ") for p in parts), long)
+        evidence = {key(9): {"kind": "ocr", "score": 59, "text": "UNRELIABLE"},
+                    key(10): {"kind": "pdf", "text": "DOCUMENT"}}
+        docs = dict(documents(self.rows, evidence))
+        self.assertNotIn("UNRELIABLE", docs[key(9)])
+        self.assertIn("DOCUMENT", docs[key(10)])
