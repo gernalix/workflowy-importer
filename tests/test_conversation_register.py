@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from datetime import date
@@ -84,11 +85,11 @@ class RegisterTests(unittest.TestCase):
 
     def test_collect_excludes_reopened_old_chat_and_child_threads(self):
         h = self.root/"history"; c = self.root/"state"
-        with sqlite3.connect(h) as db:
+        with closing(sqlite3.connect(h)) as db, db:
             db.execute("CREATE TABLE prompts(source,conversation_id,created_at,title,updated_at)")
             for ident, stamp, title in [(OLD,"2026-12-17T20:00:00Z","Old"),(OLD,"2026-12-18T02:00:00Z","Reopened"),(ID,"2026-12-17T23:15:00Z","New")]:
                 db.execute("INSERT INTO prompts VALUES('chatgpt',?,?,?,?)",(ident,stamp,title,stamp))
-        with sqlite3.connect(c) as db:
+        with closing(sqlite3.connect(c)) as db, db:
             db.execute("CREATE TABLE threads(id,created_at_ms,created_at,title,attached_thread_parent_id)")
             db.execute("INSERT INTO threads VALUES(?,1797558000000,0,'Native title',null)",(ID,))
             db.execute("INSERT INTO threads VALUES(?,1797558000000,0,'Child',?)",(OLD,ID))

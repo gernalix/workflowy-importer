@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from html import escape, unescape
@@ -72,7 +73,7 @@ def collect(history, state):
     cutoff = datetime.combine(CUTOFF, time.min, tzinfo=ZONE)
     # All indexed messages, not just recent messages: reopening a pre-cutoff
     # conversation must not turn it into a new one.
-    with read_only(history) as db:
+    with closing(read_only(history)) as db:
         rows = db.execute("""
             WITH firsts AS (
                 SELECT conversation_id, min(created_at) AS first_at
@@ -92,7 +93,7 @@ def collect(history, state):
                 results[item.key] = item
     # The native Codex state has actual thread titles and creation timestamps.
     # Attached child threads are not user-facing conversations.
-    with read_only(state) as db:
+    with closing(read_only(state)) as db:
         rows = db.execute("""
             SELECT id, coalesce(created_at_ms, created_at*1000), title
             FROM threads WHERE coalesce(created_at_ms,created_at*1000)>=?
@@ -283,7 +284,7 @@ def main():
     try:
         root = json.loads(args.bindings.read_text())["calendar"]
         rows = collect(args.history, args.state)
-        with connect(args.cache) as db, WorkflowyClient(load_api_key()) as client:
+        with closing(connect(args.cache)) as db, WorkflowyClient(load_api_key()) as client:
             print(json.dumps(project(client, db, rows, root, apply=args.apply)))
     except Exception as exc:
         # Never log identifiers, titles, remote payloads or credentials.
