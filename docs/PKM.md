@@ -147,3 +147,17 @@ Codex are route-only, use sanitized display text with URLs removed, and
 remain excluded from semantic deletion, merging or rewriting. This
 recognition is structural rather than a provider-supplied backlink flag,
 so only reversible routing may use the inferred classification.
+
+### Organizing linked topics
+
+The monthly Codex review can organize linked topics left in the loose
+Notes root. A topic is eligible when it is a canonical direct child with
+no own note or user-authored descendants, and its subtree consists of
+empty rows and verified automatic backlink containers. The model may
+assign even a single such topic to a coherent managed category in
+Riferimenti. The planner verifies and moves the existing topic branch,
+rather than recreating its identifier, and preserves every backlink,
+forward-link target and child. Genuine content or attachment-bearing
+branches remain protected. Reuse an existing managed category with a
+matching title. A moved topic leaves the loose Notes root and is no longer
+eligible for repeated relocation under this rule.

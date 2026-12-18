@@ -50,7 +50,17 @@ For month: group means at least four loose references have a coherent lasting su
 Use items for IDs and label for a concise Italian category title. merge means two owned
 categories overlap, source is redundant, target is retained and items lists every direct
 child of source. retire means an owned empty category has been obsolete for at least
-90 days. Never remove real content. No more than ten operations total. For unused fields
+90 days. topic_group is specifically for the linked_topic rows created by
+internal links in the loose Notes root. Organize these into appropriate meaningful
+categories in Riferimenti; moving the existing branch preserves its backlinks
+and link target identity. Each linked topic should be assigned to an appropriate
+category when its title gives enough context. Use items for the existing topic
+IDs, target=reference and label for a concise broad category, or target=an
+existing category ID with an empty label. Reuse an existing appropriate category.
+One linked topic can justify its parent category where needed; avoid a redundant
+label identical to the topic and avoid needless extra levels. Topics with
+different subjects may use different categories. Never remove real content.
+No more than ten operations total. For unused fields
 use empty strings or an empty array. All proposals undergo strict local verification.
 The readonly_context list gives structural and sanitized title context for
 existing protected material. It has no actionable IDs. Never propose changes to

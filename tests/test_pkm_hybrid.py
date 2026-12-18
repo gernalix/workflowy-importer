@@ -4,7 +4,7 @@ import unittest
 from test_pkm_review import sample, ROOTS, NOW
 from test_pkm_recovery import item, key
 from workflowy_importer.pkm_backup import index, RecoveryError
-from workflowy_importer.pkm_hybrid import candidates, consolidate, payloads
+from workflowy_importer.pkm_hybrid import candidates, consolidate, loose_linked_topics, payloads
 from workflowy_importer.pkm_review import backlink_views, ownership, routing_origins, suggest
 from workflowy_importer.pkm_recovery import children_of, origin
 from workflowy_importer.links import workflowy_url
@@ -151,6 +151,58 @@ class HybridTests(unittest.TestCase):
         wrong = Draft(list(by.values()), NOW-2*DAY)
         wrong.edit(src, name="Devo contattare il supporto")
         self.assertNotIn(src, routing_origins(wrong.by, children_of(wrong.by.values())))
+
+    def _linked_topics_fixture(self):
+        rows = sample() + [
+            item(50, None, 100, "Notes"), item(51, 50, 100, "Applicazioni"),
+            item(52, 51, 100, ""), item(53, 51, 200, ""),
+            item(54, 50, 200, "Supporto"), item(55, 54, 100, ""),
+        ]
+        for n in rows[-6:]:
+            n.update(createdAt=NOW-3*DAY, modifiedAt=NOW-3*DAY)
+        index(rows)[key(9)]["name"] = (
+            f'<a href="{workflowy_url(key(51))}">Applicazioni</a> '
+            f'<a href="{workflowy_url(key(54))}">Supporto</a>')
+        d = Draft(rows, NOW-2*DAY)
+        d.mirror(key(9), key(52))
+        d.mirror(key(9), key(55))
+        return list(d.by.values())
+
+    def test_monthly_linked_topics_move_preserving_uuid_links_and_backlink_children(self):
+        rows = self._linked_topics_fixture()
+        by = index(rows)
+        old_views = backlink_views(by, children_of(rows))
+        self.assertEqual(loose_linked_topics(by, children_of(rows), ROOTS, ()),
+                         {key(51), key(54)})
+        _, _, _, _, _, a, labels = candidates(rows, ROOTS, NOW, (), {})
+        self.assertTrue(labels[key(51)]["linked_topic"])
+        self.assertTrue(labels[key(54)]["linked_topic"])
+        daily = suggest(rows, ROOTS, NOW, set(), set(), {}, [])
+        proposal = {"base": revision(by), "at": NOW, "periods": ["month"], "calls": 1,
+                    "operations": [
+                        operation("topic_group", target="reference", items=[a[key(51)]],
+                                  label="Servizi digitali"),
+                        operation("topic_group", target="reference", items=[a[key(54)]],
+                                  label="Contatti e assistenza"),
+                    ]}
+        plan = consolidate(rows, ROOTS, NOW, (), {}, daily, proposal)
+        self.assertEqual(plan["reasons"]["codex_topic_group"], 2)
+        after = index(transition(rows, plan))
+        self.assertEqual(after[key(9)], by[key(9)])
+        self.assertTrue(all(after[k] == by[k] for k in old_views))
+        self.assertEqual(backlink_views(after, children_of(after.values())), old_views)
+        self.assertEqual(after[after[key(51)]["parent_id"]]["name"], "Servizi digitali")
+        self.assertEqual(after[after[key(54)]["parent_id"]]["name"], "Contatti e assistenza")
+        self.assertFalse(loose_linked_topics(after, children_of(after.values()), ROOTS, ()))
+        self.assertEqual(len(ownership(list(after.values()), plan)["categories"]), 2)
+        self.assertEqual(index(transition(list(after.values()), plan, undo=True)), by)
+
+    def test_linked_topic_with_user_content_or_attachment_is_protected(self):
+        rows = self._linked_topics_fixture()
+        rows.append(item(56, 51, 300, "Una nota reale da preservare"))
+        by = index(rows)
+        self.assertEqual(loose_linked_topics(by, children_of(rows), ROOTS, ()), {key(54)})
+        self.assertFalse(loose_linked_topics(by, children_of(rows), ROOTS, {key(55)}))
 
     def test_period_isolation_and_unknown_id(self):
         a, _, daily = self.prepare()

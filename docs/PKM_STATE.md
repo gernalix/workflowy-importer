@@ -194,3 +194,15 @@ clear and the existing timer and capture bridge remain active.
 
 Next action: regular hybrid maintenance on the existing timer. No
 additional manual rearrangement is necessary for the verified note.
+
+## Linked-topic architecture refinement
+
+The owner identified linked topic branches that remained in the loose Notes
+root. Monthly Codex review now recognizes topic branches with only empty
+rows and verified automatic backlinks. It can assign them to coherent
+managed categories under Riferimenti, including single linked topics,
+without rewriting the targets or their children. Unit tests cover correct
+classification, preservation, reversal, and protection of user content or
+attachments. A private rehearsal of the actual outline returned two
+accepted topic-group proposals. Next, integrate and run the installed
+post-sync review, then verify both moved topics and the unchanged links.

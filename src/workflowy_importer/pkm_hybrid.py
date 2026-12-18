@@ -8,7 +8,8 @@ import re
 from .pkm_backup import RecoveryError, digest, encode, index, require
 from .pkm_recovery import children_of, links, origin
 from .pkm_review import (
-    EVENT, OWNER, PROTECTED_LAYOUTS, RISK, managed_reference, routing_origins, text, validate_roots,
+    EVENT, OWNER, PROTECTED_LAYOUTS, RISK, backlink_views, managed_reference, routing_origins,
+    text, validate_roots,
 )
 from .pkm_sandbox import DAY, Draft, ancestry, revision, transition
 
@@ -19,9 +20,9 @@ PRIVATE = re.compile(
     r"\b\d{6,}\b|\b\d{6}-\d{4}\b|https?://|\b(?:sk-|ghp_|github_pat_)\S+)"
 )
 LABEL = re.compile(r"[\wÀ-ÿ][\wÀ-ÿ '’\-]{2,49}", re.UNICODE)
-KINDS = {"duplicate", "link", "archive", "route", "group", "merge", "retire"}
+KINDS = {"duplicate", "link", "archive", "route", "group", "merge", "retire", "topic_group"}
 WEEK = {"duplicate", "link", "archive", "route"}
-MONTH = {"group", "merge", "retire"}
+MONTH = {"group", "merge", "retire", "topic_group"}
 ADDRESS = re.compile(r"""(?i)(?:https?://|workflowy://)[^\s<>"']+""")
 
 
@@ -33,6 +34,37 @@ def visible(value):
     return redacted(text({"name": value or ""}))
 
 
+def loose_linked_topics(by, kids, roots, files):
+    """Recognize topic branches created in the loose Notes root.
+
+    The only descendants may be verified automatic backlink containers and
+    their mirrors. Moving the canonical topic preserves its UUID and every
+    backlink. An ordinary user-authored subtree is deliberately excluded.
+    """
+    automatic = backlink_views(by, kids)
+    protected = set(roots.values()) | set(files)
+    result = set()
+    for k, row in by.items():
+        parent = row["parent_id"]
+        if (k in protected or parent is None or parent in protected
+                or parent not in by or by[parent]["parent_id"] is not None
+                or text(by[parent]).casefold() not in {"notes", "note", "appunti"}
+                or origin(row) != k or row.get("note") or row["completed"]
+                or row["data"].get("mirror") or not text(row)):
+            continue
+        containers = kids.get(k, ())
+        if not any(kids.get(c["id"]) for c in containers):
+            continue
+        if all(c["id"] not in protected and not c["name"] and not c.get("note")
+               and not c["completed"] and origin(c) == c["id"] and not c["data"].get("mirror")
+               and c["data"]["layoutMode"] == "bullets"
+               and all(n["id"] in automatic and n["id"] not in protected
+                       for n in kids.get(c["id"], ()))
+               for c in containers):
+            result.add(k)
+    return result
+
+
 def candidates(rows, roots, at, files, managed):
     by = index(rows)
     validate_roots(by, roots)
@@ -40,6 +72,8 @@ def candidates(rows, roots, at, files, managed):
     incoming = {handle for n in rows for handle in links(n)}
     origins = {origin(n) for n in rows if origin(n) != n["id"]}
     routing = routing_origins(by, kids)
+    loose_topics = loose_linked_topics(by, kids, roots, files)
+    linked_topics = set()
     owned = managed.get("categories", {})
     labels = {}
     leaves = set()
@@ -59,7 +93,9 @@ def candidates(rows, roots, at, files, managed):
         path = ancestry(by, k)
         if k in root_ids or path[0] == roots["archive"] or any(a in blocked for a in path):
             continue
-        if not text(n) or origin(n) != k or k not in routing or k[-12:] in incoming:
+        if not text(n) or origin(n) != k:
+            continue
+        if k not in loose_topics and (k not in routing or k[-12:] in incoming):
             continue
         if n.get("modifiedAt") is None or n["modifiedAt"] > at - 900:
             continue
@@ -69,7 +105,9 @@ def candidates(rows, roots, at, files, managed):
             if depth is None or len(path) != depth + 2:
                 continue
             direct_days.add(k)
-        if k in owned and n["parent_id"] == roots["reference"] and n["name"] == owned[k] and not n["note"] and not n["completed"]:
+        if k in loose_topics:
+            linked_topics.add(k)
+        elif k in owned and n["parent_id"] == roots["reference"] and n["name"] == owned[k] and not n["note"] and not n["completed"]:
             categories.add(k)
         elif not kids.get(k) and n["data"]["layoutMode"] in {"bullets", "todo", "h1", "h2", "h3"}:
             leaves.add(k)
@@ -84,10 +122,11 @@ def candidates(rows, roots, at, files, managed):
         if len(name) + len(note) > 1600:
             leaves.discard(k)
             categories.discard(k)
+            linked_topics.discard(k)
             continue
         data[k] = (name, note)
     cats = categories
-    all_ids = sorted(leaves | cats)
+    all_ids = sorted(leaves | cats | linked_topics)
     aliases = {key: f"n{i}" for i, key in enumerate(all_ids, 1)}
     aliases.update({key: label for label, key in roots.items()})
     for key in all_ids:
@@ -103,7 +142,8 @@ def candidates(rows, roots, at, files, managed):
                        "child_count": len(kids.get(key, ())), "completed": n["completed"],
                        "old_completed": bool(n.get("completedAt") and n["completedAt"] <= at - 90*DAY),
                        "created_minute": n.get("createdAt", 0) // 60,
-                       "calendar_entry": key in direct_days, "route_only": key in route_only}
+                       "calendar_entry": key in direct_days, "route_only": key in route_only,
+                       "linked_topic": key in linked_topics}
     return by, kids, leaves, cats, direct_days, aliases, labels
 
 
@@ -206,6 +246,12 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
     def category(key):
         require(key in cats and key not in used and draft.by[key] == by[key], "Unowned or changed category")
 
+    def topic(key):
+        require(key in labels and labels[key]["linked_topic"] and key not in used
+                and draft.by[key] == by[key], "Protected or changed linked topic")
+        require(key in loose_linked_topics(draft.by, children_of(draft.by.values()), roots, files),
+                "Linked topic structure differs")
+
     for op in proposal["operations"]:
         d = copy.deepcopy(draft)
         try:
@@ -253,6 +299,38 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
                 else:
                     require(by[src]["parent_id"] in {None, roots["inbox"]}, "Preserve current context")
                     d.move(src, dst)
+            elif kind == "topic_group":
+                require(1 <= len(members) <= 8, "No linked topics")
+                for k in members:
+                    topic(k)
+                if dst == roots["reference"]:
+                    require(LABEL.fullmatch(op["label"]) and not PRIVATE.search(op["label"])
+                            and not RISK.search(op["label"]) and not OWNER.search(op["label"])
+                            and all(text(by[k]).casefold() != op["label"].casefold() for k in members),
+                            "Invalid or redundant topic category")
+                    # Reuse a matching owner-managed category, including one created
+                    # earlier in the current transaction. Never duplicate its title.
+                    matching = [n for n in d.by.values() if n["parent_id"] == roots["reference"]
+                                and text(n).casefold() == op["label"].casefold()]
+                    if matching:
+                        require(len(matching) == 1, "Ambiguous topic category")
+                        target = matching[0]["id"]
+                        existing = own.get("categories", {}).get(target)
+                        created = any(c["kind"] == "create" and c["id"] == target
+                                      and c["detail"].get("managed_category") for c in d.changes)
+                        require(existing == matching[0]["name"] or created,
+                                "Unowned topic category")
+                        n = d.by[target]
+                        require(origin(n) == target and not n["completed"] and not n.get("note")
+                                and target not in files, "Protected topic category")
+                    else:
+                        target = d.create(roots["reference"], op["label"])
+                        d.changes[-1]["detail"]["managed_category"] = True
+                else:
+                    category(dst)
+                    target = dst
+                for k in members:
+                    d.move(k, target)
             elif kind == "group":
                 require(4 <= len(members) <= 8 and LABEL.fullmatch(op["label"])
                         and not PRIVATE.search(op["label"]) and not RISK.search(op["label"])
