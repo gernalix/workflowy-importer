@@ -133,3 +133,17 @@ by the write budget leaves its period due. No new scheduler or service is requir
 receipt stay in private state outside Git. Large requests are split into
 bounded chunks, so cross-chunk relationships may be missed. The model
 does not receive content excluded by the local privacy and context guards.
+
+### Automatic backlink views
+
+Workflowy can expose automatic backlinks as mirror rows beneath an empty
+container under the linked item. The planner matches all members of such
+a container to forward links in their original rows. A match permits
+semantic routing of the canonical source and a new managed view, while
+preserving every existing backlink. An unknown or ordinary user mirror
+continues to block creation of another view unless the existing managed
+view can be relocated safely. Backlink and link-bearing rows presented to
+Codex are route-only, use sanitized display text with URLs removed, and
+remain excluded from semantic deletion, merging or rewriting. This
+recognition is structural rather than a provider-supplied backlink flag,
+so only reversible routing may use the inferred classification.

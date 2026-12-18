@@ -168,3 +168,17 @@ Next action: regular hybrid maintenance on the existing timer. Daily work
 remains local. Weekly/monthly use the authenticated Codex CLI, with
 unavailable periods left due and protected content excluded from mutations.
 Quarantine and rollback follow the previously approved writer contract.
+
+## Automatic backlink routing correction
+
+The owner identified a note that was excluded because API/Desktop exposed
+automatic backlink locations as mirror rows. Both linked destinations and
+the blank backlink containers were verified. Daily and Codex routing now
+recognize this structure by matching the original's forward links. Linked
+notes can receive a managed view while preserving existing backlink rows,
+and URL addresses are removed from the Codex projection. Unknown mirrors
+and deletion/edit of linked notes remain protected. Offline tests cover
+positive recognition, ordinary mirrors, missing forward links,
+idempotence and reversal. A private rehearsal on the actual note returned
+an accepted Codex routing proposal. Next, integrate and run the actual
+post-sync review, then verify the original and the resulting managed view.

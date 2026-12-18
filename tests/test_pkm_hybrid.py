@@ -5,8 +5,10 @@ from test_pkm_review import sample, ROOTS, NOW
 from test_pkm_recovery import item, key
 from workflowy_importer.pkm_backup import index, RecoveryError
 from workflowy_importer.pkm_hybrid import candidates, consolidate, payloads
-from workflowy_importer.pkm_review import ownership, suggest
-from workflowy_importer.pkm_sandbox import DAY, revision, transition
+from workflowy_importer.pkm_review import backlink_views, ownership, routing_origins, suggest
+from workflowy_importer.pkm_recovery import children_of, origin
+from workflowy_importer.links import workflowy_url
+from workflowy_importer.pkm_sandbox import DAY, Draft, revision, transition
 
 
 def operation(kind, source="", target="", items=(), label=""):
@@ -72,11 +74,83 @@ class HybridTests(unittest.TestCase):
         row = self.rows[11]
         row["name"] = '<a href="https://example.test/a?token=abc">Articolo collegato</a>'
         row["note"] = "Source https://example.test/private"
-        requests, _ = payloads(self.rows, ROOTS, NOW, self.files, {}, {"week"})
+        draft = Draft(self.rows, NOW - 2*DAY)
+        draft.mirror(row["id"], ROOTS["active"])
+        requests, _ = payloads(list(draft.by.values()), ROOTS, NOW, self.files, {}, {"week"})
         self.assertNotIn("example.test", str(requests))
         context = [n for p in requests for n in p.get("readonly_context", [])]
         self.assertTrue(any(n["title"] == "Articolo collegato" and "id" not in n for n in context))
         self.assertNotIn(key(12), str(requests))
+
+    def test_automatic_backlink_allows_route_but_never_duplicate_or_edit(self):
+        rows = sample()
+        rows.extend([item(50, None, 100, "Notes"), item(51, 50, 100, "Supporto"),
+                     item(52, 51, 100, ""), item(53, 50, 200, "Applicazione"),
+                     item(54, 53, 100, "")])
+        for n in rows[-5:]:
+            n.update(createdAt=NOW-3*DAY, modifiedAt=NOW-3*DAY)
+        src = key(9)
+        original = index(rows)[src]
+        original["name"] = (
+            f'Devo contattare <a href="{workflowy_url(key(51))}">Supporto</a> '
+            f'<a href="{workflowy_url(key(53))}">Applicazione</a> '
+            '<a href="https://mail.example.test/private?token=abc">messaggio</a>'
+        )
+        draft = Draft(rows, NOW-2*DAY)
+        views = {draft.mirror(src, key(52)), draft.mirror(src, key(54))}
+        rows = list(draft.by.values())
+        by = index(rows)
+        self.assertEqual(backlink_views(by, children_of(rows)), views)
+        self.assertIn(src, routing_origins(by, children_of(rows)))
+        # Retain exact original rich text and both existing backlinks.
+        requests, _ = payloads(rows, ROOTS, NOW, (), {}, {"week"})
+        self.assertNotIn("mail.example.test", str(requests))
+        self.assertNotIn("token=abc", str(requests))
+        _, _, _, _, _, aliases, labels = candidates(rows, ROOTS, NOW, (), {})
+        self.assertTrue(labels[src]["route_only"])
+        daily = suggest(rows, ROOTS, NOW, set(), set(), {}, [])
+        proposal = {"base": revision(by), "at": NOW, "periods": ["week"], "calls": 1,
+                    "operations": [operation("duplicate", aliases[src], aliases[src]),
+                                   operation("route", aliases[src], "active")]}
+        plan = consolidate(rows, ROOTS, NOW, (), {}, daily, proposal)
+        self.assertEqual(plan["codex"]["accepted"], 1)
+        self.assertEqual(plan["codex"]["rejected"], 1)
+        after = index(transition(rows, plan))
+        self.assertEqual(after[src]["name"], by[src]["name"])
+        self.assertEqual(after[src]["parent_id"], by[src]["parent_id"])
+        self.assertTrue(all(after[k] == by[k] for k in views))
+        self.assertEqual(len([n for n in after.values() if origin(n)==src and
+                             n["parent_id"]==ROOTS["active"]]), 1)
+        self.assertEqual(index(transition(list(after.values()), plan, undo=True)), by)
+        # A normal user-created mirror (even if on a linked topic) remains protected.
+        manual = Draft(rows, NOW-2*DAY)
+        manual.mirror(src, key(51))
+        mb = manual.by
+        self.assertNotIn(src, routing_origins(mb, children_of(mb.values())))
+        self.assertNotIn(src, candidates(list(mb.values()), ROOTS, NOW, (), {})[-1])
+
+    def test_local_daily_route_ignores_only_verified_automatic_backlinks(self):
+        rows = sample()
+        rows.extend([item(50, None, 100, "Notes"), item(51, 50, 100, "Supporto"),
+                     item(52, 51, 100, "")])
+        for n in rows[-3:]:
+            n.update(createdAt=NOW-3*DAY, modifiedAt=NOW-3*DAY)
+        src = key(9)
+        index(rows)[src]["name"] = f'Devo contattare <a href="{workflowy_url(key(51))}">Supporto</a>'
+        draft = Draft(rows, NOW-2*DAY)
+        view = draft.mirror(src, key(52))
+        by = draft.by
+        plan = suggest(list(by.values()), ROOTS, NOW, {"day"}, {src}, {src: ["action"]}, [])
+        after = index(transition(list(by.values()), plan))
+        self.assertEqual(plan["reasons"]["calendar_view"], 1)
+        self.assertEqual(after[view], by[view])
+        self.assertEqual(after[src]["name"], by[src]["name"])
+        second = suggest(list(after.values()), ROOTS, NOW, {"day"}, {src}, {src: ["action"]}, [])
+        self.assertFalse(second["changes"])
+        # If the forward link disappears the location can no longer be proved automatic.
+        wrong = Draft(list(by.values()), NOW-2*DAY)
+        wrong.edit(src, name="Devo contattare il supporto")
+        self.assertNotIn(src, routing_origins(wrong.by, children_of(wrong.by.values())))
 
     def test_period_isolation_and_unknown_id(self):
         a, _, daily = self.prepare()

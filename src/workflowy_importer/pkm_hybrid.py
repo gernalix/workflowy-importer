@@ -8,7 +8,7 @@ import re
 from .pkm_backup import RecoveryError, digest, encode, index, require
 from .pkm_recovery import children_of, links, origin
 from .pkm_review import (
-    EVENT, OWNER, PROTECTED_LAYOUTS, RISK, managed_reference, text, validate_roots,
+    EVENT, OWNER, PROTECTED_LAYOUTS, RISK, managed_reference, routing_origins, text, validate_roots,
 )
 from .pkm_sandbox import DAY, Draft, ancestry, revision, transition
 
@@ -22,6 +22,15 @@ LABEL = re.compile(r"[\wÀ-ÿ][\wÀ-ÿ '’\-]{2,49}", re.UNICODE)
 KINDS = {"duplicate", "link", "archive", "route", "group", "merge", "retire"}
 WEEK = {"duplicate", "link", "archive", "route"}
 MONTH = {"group", "merge", "retire"}
+ADDRESS = re.compile(r"""(?i)(?:https?://|workflowy://)[^\s<>"']+""")
+
+
+def redacted(value):
+    return ADDRESS.sub("[link]", value or "")
+
+
+def visible(value):
+    return redacted(text({"name": value or ""}))
 
 
 def candidates(rows, roots, at, files, managed):
@@ -30,6 +39,7 @@ def candidates(rows, roots, at, files, managed):
     kids = children_of(rows)
     incoming = {handle for n in rows for handle in links(n)}
     origins = {origin(n) for n in rows if origin(n) != n["id"]}
+    routing = routing_origins(by, kids)
     owned = managed.get("categories", {})
     labels = {}
     leaves = set()
@@ -37,17 +47,19 @@ def candidates(rows, roots, at, files, managed):
     direct_days = set()
     root_ids = set(roots.values())
     data = {}
+    route_only = set()
     blocked = set(files)
     for k, n in by.items():
         raw = (n.get("name") or "") + " " + (n.get("note") or "")
-        if (RISK.search(raw) or PRIVATE.search(raw) or OWNER.search(raw)
+        scrubbed = redacted(raw)
+        if (RISK.search(scrubbed) or PRIVATE.search(scrubbed) or OWNER.search(raw)
                 or n["data"]["layoutMode"] in PROTECTED_LAYOUTS):
             blocked.add(k)
     for k, n in by.items():
         path = ancestry(by, k)
         if k in root_ids or path[0] == roots["archive"] or any(a in blocked for a in path):
             continue
-        if not text(n) or origin(n) != k or k in origins or k[-12:] in incoming:
+        if not text(n) or origin(n) != k or k not in routing or k[-12:] in incoming:
             continue
         if n.get("modifiedAt") is None or n["modifiedAt"] > at - 900:
             continue
@@ -61,11 +73,14 @@ def candidates(rows, roots, at, files, managed):
             categories.add(k)
         elif not kids.get(k) and n["data"]["layoutMode"] in {"bullets", "todo", "h1", "h2", "h3"}:
             leaves.add(k)
+            raw = (n.get("name") or "") + " " + (n.get("note") or "")
+            if k in origins or n["data"].get("mirror") or ADDRESS.search(raw):
+                route_only.add(k)
         else:
             continue
         # Long material stays local. Truncation could hide material differences.
-        name = text(n)
-        note = n.get("note") or ""
+        name = visible(n["name"])
+        note = visible(n.get("note"))
         if len(name) + len(note) > 1600:
             leaves.discard(k)
             categories.discard(k)
@@ -88,7 +103,7 @@ def candidates(rows, roots, at, files, managed):
                        "child_count": len(kids.get(key, ())), "completed": n["completed"],
                        "old_completed": bool(n.get("completedAt") and n["completedAt"] <= at - 90*DAY),
                        "created_minute": n.get("createdAt", 0) // 60,
-                       "calendar_entry": key in direct_days}
+                       "calendar_entry": key in direct_days, "route_only": key in route_only}
     return by, kids, leaves, cats, direct_days, aliases, labels
 
 
@@ -155,7 +170,7 @@ def payloads(rows, roots, at, files, managed, periods):
 def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
     """Apply validated model decisions to the same reversible local Draft."""
     require(0 <= at - proposal["at"] <= 900, "Codex proposal clock is stale")
-    by, kids, leaves, cats, day_entries, aliases, _ = candidates(
+    by, kids, leaves, cats, day_entries, aliases, labels = candidates(
         rows, roots, proposal["at"], files, managed)
     require(proposal["base"] == revision(by), "Codex proposal is stale")
     lookup = {alias: key for key, alias in aliases.items()}
@@ -183,9 +198,10 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
                         for n in d.by.values()), "Unowned quarantine")
         return d.create(roots["archive"], "Quarantena")
 
-    def leaf(key):
+    def leaf(key, *, routing=False):
         require(key in leaves and key not in used and key in draft.by
                 and draft.by[key] == by[key], "Protected or changed leaf")
+        require(routing or not labels[key]["route_only"], "Linked item is route-only")
 
     def category(key):
         require(key in cats and key not in used and draft.by[key] == by[key], "Unowned or changed category")
@@ -229,7 +245,7 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
                         and n["completedAt"] <= at - 90*DAY, "Activity not long closed")
                 d.move(src, roots["archive"])
             elif kind == "route":
-                leaf(src)
+                leaf(src, routing=True)
                 require(dst in {roots["active"], roots["reference"]} and not by[src]["completed"],
                         "Invalid destination")
                 if src in day_entries:

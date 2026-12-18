@@ -69,6 +69,54 @@ def text(row):
     return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", row["name"] or "")).split())
 
 
+def backlink_views(by, kids):
+    """Recognize backlink locations by a blank container and a verified forward link.
+
+    Workflowy exposes its automatic backlink rows as mirrors. Matching the entire
+    container protects against treating an arbitrary user-created mirror as an
+    automatic backlink. These locations are never themselves modified.
+    """
+    result = set()
+    for parent, members in kids.items():
+        if parent is None or parent not in by or not members:
+            continue
+        container = by[parent]
+        target = container["parent_id"]
+        if (target is None or target not in by or origin(by[target]) != target
+                or not text(by[target]) or container["name"] or container.get("note")
+                or container["completed"] or origin(container) != parent
+                or container["data"].get("mirror")
+                or container["data"]["layoutMode"] != "bullets"):
+            continue
+        sources = [origin(n) for n in members]
+        if len(set(sources)) != len(sources):
+            continue
+        if all(source in by and source != member["id"] and source != target
+               and not kids.get(member["id"]) and target[-12:] in set(links(by[source]))
+               for member, source in zip(members, sources, strict=True)):
+            result.update(member["id"] for member in members)
+    return result
+
+
+def routing_origins(by, kids):
+    """Allow an original with only verified backlink views to acquire a managed view."""
+    automatic = backlink_views(by, kids)
+    views = collections.defaultdict(set)
+    for k, row in by.items():
+        source = origin(row)
+        if source is not None and source != k:
+            views[source].add(k)
+    result = set()
+    for k, row in by.items():
+        if origin(row) != k:
+            continue
+        info = row["data"].get("mirror", {})
+        declared = set(info.get("mirror_ids", []))
+        if views[k] <= automatic and declared <= views[k] and not (set(info) - {"mirror_ids"}):
+            result.add(k)
+    return result
+
+
 def signature(row):
     # A small normalization for duplicate candidates, not general paraphrase equivalence.
     value = text(row).casefold().rstrip(".")
@@ -189,6 +237,7 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
     other_owner = {n["id"] for n in rows if OWNER.search(n["name"] + (n["note"] or ""))}
     incoming = {h for n in rows for h in links(n)}
     origins = {origin(n) for n in rows if origin(n) != n["id"]}
+    routing = routing_origins(by, kids)
     handles = {k[-12:]: k for k in by}
     managed = dict(managed or {})
     reasons = collections.Counter()
@@ -232,6 +281,9 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
     def untouched_leaf(k):
         return (k not in origins and k[-12:] not in incoming and not kids.get(k)
                 and k not in excluded and not by[k]["data"].get("mirror"))
+
+    def routing_leaf(k):
+        return k in routing and k[-12:] not in incoming and not kids.get(k) and k not in excluded
 
     def bucket():
         key = managed.get("quarantine")
@@ -317,14 +369,14 @@ def suggest(rows, roots, epoch, due, touched, semantic, pairs, *, files=(), prot
             reasons["archived_closed"] += 1
         elif k in touched and "day" in due and routes.get(k):
             dest = roots[routes[k]]
-            if p in {None, roots["inbox"]} and untouched_leaf(k):
+            if p in {None, roots["inbox"]} and routing_leaf(k):
                 draft.move(k, dest)
                 reasons["inbox_routed" if p else "root_routed"] += 1
             elif (k in day_entries and not kids.get(k)
                   and not any(origin(child) == k for child in kids.get(dest, []))):
                 other = roots["reference"] if dest == roots["active"] else roots["active"]
                 views = [n["id"] for n in kids.get(other, ()) if origin(n) == k]
-                if not views and k not in origins and not n["data"].get("mirror"):
+                if not views and k in routing:
                     draft.mirror(k, dest)
                     reasons["calendar_view"] += 1
                 elif (len(views) == 1 and managed.get("views", {}).get(views[0]) == [k, other]

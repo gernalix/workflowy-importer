@@ -40,7 +40,12 @@ reversible quarantine. Never suppress different events. link means source and ta
 have a specific useful relationship, both direct active/reference notes. archive means
 an active item has been completed for at least 90 days. route means a clear open action or
 reusable reference recorded in inbox, top level or directly in a dated day; a dated item
-will be mirrored. Do not move diary or narrative items.
+will be mirrored. Items marked route_only have existing backlinks or inline
+links. Only route may be proposed for these; keep every original link and existing
+mirror. A support contact or email conversation can be an ongoing interaction
+when the text expresses a current action; a resource for later use is a reference.
+Do not infer completion or an unresolved issue without context. Do not move diary
+or narrative items.
 For month: group means at least four loose references have a coherent lasting subject.
 Use items for IDs and label for a concise Italian category title. merge means two owned
 categories overlap, source is redundant, target is retained and items lists every direct
