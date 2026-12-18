@@ -228,10 +228,14 @@ def candidates(rows, roots, at, files, managed, *, requested=()):
                 visible(by[p]["name"]) for p in existing
                 if p in by and blocked.isdisjoint(ancestry(by, p))
             ]
+            excluded = [owned[p] for p in managed.get("excluded_secondary", {}).get(key, ())
+                        if p in cats and safe_category_label(owned[p])]
+            if excluded:
+                labels[key]["excluded_secondary_categories"] = excluded
     return by, kids, leaves, cats, direct_days, aliases, labels
 
 
-def readonly_context(rows, roots, files, actionable):
+def readonly_context(rows, roots, files, actionable, *, omit_links_to=()):
     """Provide safe structural context even when a row is linked or mirrored."""
     by = index(rows)
     kids = children_of(rows)
@@ -242,6 +246,9 @@ def readonly_context(rows, roots, files, actionable):
         if k in root_ids or k in actionable or origin(n) != k or path[0] == roots["archive"]:
             continue
         if set(path) & set(files):
+            continue
+        # A note mentioning a subject is evidence about the note's own activity.
+        if omit_links_to and any(handle in omit_links_to for handle in links(n)):
             continue
         # Strip addresses before evaluating safe, read-only display text. A secret or
         # sensitive term anywhere in the ancestor path still excludes the row.
@@ -292,7 +299,9 @@ def payloads(rows, roots, at, files, managed, periods, *, hints=None):
         size += n
     result.append({"periods": sorted(periods), "items": batch})
     # Read-only context has no mutable IDs. Bound its size independently of actionable material.
-    context = readonly_context(rows, roots, files, labels)
+    subjects = {k[-12:] for k, item in labels.items()
+                if "month" in periods and (item["secondary_subject"] or item["linked_topic"])}
+    context = [] if hints else readonly_context(rows, roots, files, labels, omit_links_to=subjects)
     for i in range(0, len(context), 80):
         chunk = context[i:i+80]
         if i // 80 < len(result):
@@ -452,6 +461,9 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
                 primary = by[src]["parent_id"]
                 # "reference" can mean create a subcategory, even for a loose reference.
                 target = category_destination(d, dst, op["label"], [src])
+                # Check after resolving both an existing ID and a proposed label.
+                require(target not in managed.get("excluded_secondary", {}).get(src, ()),
+                        "Owner rejected this subject/category pair")
                 require(target != primary and text(d.by[target]).casefold() != text(by[primary]).casefold(),
                         "Primary category cannot be a secondary view")
                 require(target not in secondary_destinations(

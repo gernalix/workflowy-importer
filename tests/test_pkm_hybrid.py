@@ -283,6 +283,47 @@ class HybridTests(unittest.TestCase):
             stage = Draft(after, NOW)
         self.assertEqual(plan["changes"], [])
 
+    def test_secondary_review_separates_reference_from_linked_event(self):
+        stage = Draft(self._linked_topics_fixture(), NOW - DAY)
+        main = stage.create(ROOTS["reference"], "Software")
+        stage.move(key(51), main)
+        stage.edit(key(9), name=f'Ho pagato la fattura per <a href="{workflowy_url(key(51))}">Applicazioni</a>')
+        rows = list(stage.by.values())
+        managed = {"categories": {main: "Software"}}
+        focused, _ = payloads(rows, ROOTS, NOW, (), managed, {"month"}, hints={key(51): []})
+        self.assertNotIn("readonly_context", focused[0])
+        self.assertNotIn("fattura", str(focused))
+        monthly, _ = payloads(rows, ROOTS, NOW, (), managed, {"month"})
+        self.assertNotIn("fattura", str(monthly))
+        weekly, _ = payloads(rows, ROOTS, NOW, (), managed, {"week"})
+        self.assertIn("fattura", str(weekly))
+
+    def test_corrected_pair_blocks_id_and_label_without_blacklisting_the_category(self):
+        stage = Draft(self.rows, NOW - DAY)
+        target = stage.create(ROOTS["reference"], "Tecniche fotografiche")
+        managed = {"categories": {target: "Tecniche fotografiche"},
+                   "excluded_secondary": {key(40): [target]}}
+        rows = list(stage.by.values())
+        a, labels = candidates(rows, ROOTS, NOW, self.files, managed)[-2:]
+        self.assertEqual(labels[key(40)]["excluded_secondary_categories"], ["Tecniche fotografiche"])
+        self.assertNotIn("excluded_secondary_categories", labels[key(41)])
+        daily = suggest(rows, ROOTS, NOW, set(), set(), {}, [], files=self.files, managed=managed)
+        ops = [operation("secondary", a[key(40)], a[target]),
+               operation("secondary", a[key(40)], "reference", label="tecniche  FOTOGRAFICHE"),
+               operation("secondary", a[key(41)], a[target]),
+               operation("secondary", a[key(40)], "reference", label="Fotografia notturna")]
+        proposal = {"base": revision(stage.by), "at": NOW, "periods": ["month"],
+                    "calls": 1, "operations": ops}
+        plan = consolidate(rows, ROOTS, NOW, self.files, managed, daily, proposal)
+        self.assertEqual(plan["codex"]["rejected"], 2)
+        self.assertEqual(plan["codex"]["accepted"], 2)
+        result = transition(rows, plan)
+        by, kids = index(result), children_of(result)
+        self.assertEqual(secondary_destinations(key(41), by, kids), [target])
+        self.assertEqual([by[p]["name"] for p in secondary_destinations(key(40), by, kids)],
+                         ["Fotografia notturna"])
+        self.assertEqual(ownership(result, plan, managed)["excluded_secondary"], {key(40): [target]})
+
     def test_periodic_secondary_review_resumes_after_batch_budget(self):
         rows = self.rows
         managed = {}

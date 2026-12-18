@@ -46,7 +46,14 @@ mirror. A support contact or email conversation can be an ongoing interaction
 when the text expresses a current action; a resource for later use is a reference.
 Do not infer completion or an unresolved issue without context. Do not move diary
 or narrative items.
-For month: group means at least four loose references have a coherent lasting subject.
+For month: classify the subject itself. For topic_group and secondary, ask whether
+the category would still describe the subject if all notes mentioning it vanished.
+Use its identity, purpose, capabilities or supported platforms. An activity,
+incident, transaction or conversation belongs to the note describing that event.
+A link, backlink or mere co-occurrence never transfers that context to its subject.
+For example, repairing a bicycle can put the repair note under Maintenance.
+It does not turn the bicycle itself into a maintenance activity. Abstain if unclear.
+group means at least four loose references have a coherent lasting subject.
 Use items for IDs and label for a concise Italian category title. merge means two owned
 categories overlap, source is redundant, target is retained and items lists every direct
 child of source. retire means an owned empty category has been obsolete for at least
@@ -64,6 +71,7 @@ secondary is for secondary_subject=true. Reassess the primary_category and
 all existing secondary_categories together each month. Decide how many additional
 categories are useful, including none. There is no quota per subject. Each
 new mirror must give the owner a distinct, practical way to find the subject.
+Respect excluded_secondary_categories for that subject, including their synonyms.
 Prefer reusing suitable categories. Create a broad reusable one only when
 it adds a meaningful retrieval path. Avoid synonyms, overlapping categories,
 speculative uses and cataloguing every possible feature or platform. If the
@@ -82,7 +90,7 @@ those items and do not invent IDs. Review the following JSON, including periods:
 
 FOCUSED = """This is a focused secondary review. Only propose secondary operations
 for the supplied secondary_subject rows. Provide a brief assessment in Italian
-explaining the distinct usefulness of existing and proposed paths or why no
+explaining how each proposed category describes the subject itself or why no
 additional path is warranted. Do not quote private notes or include IDs.\n"""
 
 

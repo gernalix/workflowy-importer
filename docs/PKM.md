@@ -168,7 +168,18 @@ eligible for repeated relocation under this rule.
 During each monthly review, Codex considers the primary category and existing
 secondary paths of each eligible subject. There is no per-subject quota.
 Each additional placement must provide a distinct practical way to find the
-subject. No additions are needed when the current paths suffice. Codex should
+subject. A category must still describe that subject if the other notes
+mentioning it are removed. A transaction or conversation belongs to the event
+note. Internal links and backlinks already express its relationship to the
+subject. Focused reviews omit read-only context. Monthly read-only context
+omits notes linking to eligible subjects and linked topics. Weekly routing
+can still evaluate the event itself.
+
+The private ownership ledger can record a corrected placement under
+`excluded_secondary` as a subject ID mapped to rejected category IDs.
+The planner checks the resolved destination, including category reuse by
+label. The exclusion applies only to this pair and leaves manual views alone.
+No additions are needed when the current paths suffice. Codex should
 reuse categories and avoid synonyms, overlapping labels and speculative uses.
 The planner rejects duplicate destinations and the primary location. Each
 accepted placement is a native mirror. Existing views, links, children and

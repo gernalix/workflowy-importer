@@ -268,4 +268,16 @@ The next sync reported no work due and zero writes. Its cache matched the
 live result and the newly verified native backup, including all three views.
 The existing timer stayed enabled and active. Private evidence stays outside Git.
 
-Next action: regular semantic review through the existing cache timer.
+## Subject and event distinction
+
+The previous placement passed structural checks but reflected an interaction
+mentioned in another note. The owner clarified the classification. The current
+outline had additional unrelated material, so a scoped correction used a fresh
+paired backup and verified the original creation receipt, ownership, incoming
+links and cloud revision. Only the generated mirror was removed. Its private
+intent and readback, the updated ledger, subsequent sync and verified Desktop
+backup preserve the evidence. Recreating that view would allocate a new ID.
+No existing note or backlink was removed.
+
+Next action: verify the corrected advisor on the paired outline and check the
+local rejection of attempts to restore the incorrect association.
