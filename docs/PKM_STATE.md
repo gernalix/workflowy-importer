@@ -204,5 +204,16 @@ managed categories under Riferimenti, including single linked topics,
 without rewriting the targets or their children. Unit tests cover correct
 classification, preservation, reversal, and protection of user content or
 attachments. A private rehearsal of the actual outline returned two
-accepted topic-group proposals. Next, integrate and run the installed
-post-sync review, then verify both moved topics and the unchanged links.
+accepted topic-group proposals. Fedora 45 source
+`0a64a1b389fb999e4c5520e269ecf80fc7628b47` passed the mapped
+local lint and full suite, exit 0. The installed real post-sync review
+accepted both topic-group proposals, created two managed categories
+and moved the two existing topic branches. The four physical writes
+were acknowledged. Independent authenticated cloud readback verified all
+preexisting node identities, original text, links and both backlink
+locations, with only the two topic parents changed. The loose Notes
+root no longer contains eligible linked topics. The force marker was
+consumed, the transaction is clear and the existing timer is active.
+
+Next action: regular monthly topic classification via the installed
+hybrid maintenance. Do not recreate already organized topic branches.
