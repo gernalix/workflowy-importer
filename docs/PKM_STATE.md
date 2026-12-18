@@ -225,7 +225,7 @@ mirrors and preserving one canonical reference. The initial monthly planner
 admitted eligible canonical reference topics, validated the requested
 primary/secondary distinction, reused managed categories and capped secondary
 locations at two. A private rehearsal returned the two owner-requested
-perspectives for the actual subject. Offline tests verify the cap, duplicate
+perspectives for the actual subject. Initial offline tests verified the cap, duplicate
 prevention, owner requests, reuse and rollback. A real isolated API fixture
 with a topic, two mirrors and a shared child proved text changes both from
 a mirror and from the original propagate to all three locations. All
@@ -250,5 +250,22 @@ the option of leaving the outline unchanged. A focused request can select a
 subject without suggesting categories. It preserves the periodic review
 clocks and excludes unrelated work. Operational batch limits remain in force.
 
-Next action: verify the integrated source on the installed hybrid service,
-compare the private decision with authenticated readback, and record the result.
+Fedora 45 source `fe578eea446f9b4b265d65d494cf8da55d2eba2b` integrated
+by local fast-forward and pushed to main.
+`mv-workflow check --mapped --base origin/main --expect-head <SHA>` ran
+lint and the full suite (144 tests), both exit 0, PASS_LOCAL. The offline
+tests cover three additional categories in one pass, six across batches,
+repeated proposals, rollback, protected branches and a focused no-op.
+
+The installed hybrid service ran one focused monthly Codex call with no
+suggested destinations. The private request digest matched the reconstructed
+input. The model chose one existing category and the writer acknowledged
+one new native mirror. Authenticated readback confirmed one original and
+three secondary locations with the same content and child IDs. The original
+mirror index and shared modification time changed. All pre-existing IDs,
+links, positions and content survived. No pending transaction remained.
+The next sync reported no work due and zero writes. Its cache matched the
+live result and the newly verified native backup, including all three views.
+The existing timer stayed enabled and active. Private evidence stays outside Git.
+
+Next action: regular semantic review through the existing cache timer.
