@@ -37,8 +37,18 @@ projection, bridge, cache, schedulers and other consumers retain their owners.
   A readable local impact report is stored with recovery material. No
   production write is implied by these checks.
 
+- Owner reconfirmed the entire reset, including historical content. Under a
+  single writer the pre-change backup was verified again, the old content
+  removed, empty sections created, and the original capture and sync services
+  restored. Readback from Desktop, the cloud and the existing cache agreed.
+  The service retained native system destinations and an empty current-day
+  input. Private local receipts distinguish these from old user content.
+- Recovery and sandbox source validated at
+  `347e30bebafd20f1cca73d04cdeea25f4adb42fe` on Fedora 45,
+  `mv-workflow check --mapped --base origin/main --expect-head <SHA>`,
+  lint and test_full exit 0, PASS_LOCAL. Remote account evidence is private.
+
 ## Next action
 
-Execute the approved cutover under the single-writer guard, preserving native
-system destinations and all backup material. Read back Desktop and cloud
-state, then validate maintenance on isolated data only.
+Finish unattended offline rehearsal using the existing sync as the proposed
+trigger. Do not schedule, enable permanent writes, or repeat the cutover.
