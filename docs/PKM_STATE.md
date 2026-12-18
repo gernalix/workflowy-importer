@@ -112,7 +112,26 @@ rich-text edit, mirror and quarantine. The fixture was removed and the original
 outline content, IDs, hierarchy and sibling order were checked. No user leaf
 deletion was performed. Server-generated timestamps are not restored.
 
+### Installed runtime
+
+Fedora 45 source `e01a95a2ca8f650509159b35f9ffe0d7921a3cbd`.
+`mv-workflow check --mapped --base origin/main --expect-head <SHA>`:
+lint and test_full exit 0, PASS_LOCAL (131 tests). The commit was integrated
+locally and pushed to main. The approved live post-sync drop-in is installed
+on the existing Fedora cache service. The capture bridge was restarted on
+the integrated source and health verified.
+
+The first invocation of the actual installed service ran sync and its live
+post-sync command. Both exited 0, with daily, weekly and monthly due work
+covered, a verified paired backup, an applied receipt and no pending
+transaction. The outline required no changes. The existing timer is enabled
+and active, with a future firing time. The real disposable write/rollback
+test is the evidence for nonzero mutations. No extra timer was introduced.
+
 ## Next action
 
-Integrate and install the approved post-sync command. Check a real service
-execution and record the receipt. No new timer or reset.
+Normal maintenance via the existing cache timer. Inspect private live
+receipts and resolve a blocked transaction before continuing if needed.
+Quarantined existing nodes remain recoverable until explicit deletion
+confirmation. The remote API cannot provide a global atomic lock or restore
+server-generated modification timestamps.

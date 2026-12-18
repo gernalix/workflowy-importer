@@ -79,7 +79,8 @@ Workflowy clients cannot be locked by Fedora. The executor checks the current
 outline before every mutation and verifies its content, identity, order and
 layout afterwards. Server modification timestamps and rank values can change.
 Small outlines use the list endpoint and larger outlines use the rate-limited
-full export. One private journal records intent, returned ID and cloud acknowledgement.
+full export. Live passes cap proposed work at ten items, so a large pass may
+still take longer due to the export allowance. One private journal records intent, returned ID and cloud acknowledgement.
 Synthetic plan IDs are mapped to actual IDs before ownership is recorded.
 
 Supported operations are category creation, moves, quarantining, edits and mirror
