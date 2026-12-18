@@ -70,6 +70,8 @@ projection, bridge, cache, schedulers and other consumers retain their owners.
 
 ## Next action
 
-Document the tested paths, source boundaries and proposed integration with
-existing sync. Verify and integrate on Fedora. Do not schedule, enable
-permanent writes or repeat the cutover.
+Verify the temporary dry-run hook on a natural execution of the existing
+Fedora cache sync. Measure which classifications depend on the local model
+using an authenticated historical snapshot. Remove the runtime test hook,
+then document evidence and integrate on Fedora. Do not repeat the cutover
+or activate periodic maintenance permanently.

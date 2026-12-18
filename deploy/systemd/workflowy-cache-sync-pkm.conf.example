@@ -1,0 +1,5 @@
+# Optional ExecStartPost drop-in for workflowy-cache-sync.service.
+# Inert example. Render the four placeholders with owner-private settings.
+# Failures in this read-only review must leave the existing cache sync usable.
+[Service]
+ExecStartPost=-@WORKTREE@/tools/workflowy-semantic --review --cache %h/.local/share/workflowy-bridge/cache.sqlite3 --bindings @BINDINGS@ --state @STATE@ --model %h/.cache/workflowy-semantic-model/multilingual-e5-small --zone @ZONE@ --desktop-root "%h/Downloads/Workflowy Backup"

@@ -19,6 +19,25 @@ from workflowy_importer.pkm_sandbox import exclusive, rehearse, revision, valida
 from workflowy_pkm_semantic import analyze
 
 
+def latest_desktop_pair(root: Path) -> Path:
+    """Select a complete Desktop generation. Pairing still checks the current sync."""
+    root = root.expanduser().absolute()
+    require(root.resolve() == root and root.is_dir() and root.stat().st_uid == os.getuid(),
+            "Invalid Desktop backup root")
+    candidates = []
+    for folder in root.iterdir():
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        files = [folder / name for name in ("stream.jsonl", "backup.opml")]
+        if all(not f.is_symlink() and f.is_file() for f in files):
+            candidates.append((max(f.stat().st_mtime_ns for f in files), folder))
+    require(candidates, "No complete Desktop pair")
+    candidates.sort(reverse=True)
+    require(len(candidates) == 1 or candidates[0][0] != candidates[1][0],
+            "Ambiguous Desktop generation")
+    return candidates[0][1]
+
+
 def cache_input(path: Path, now: int):
     """Use a snapshot committed by sync. No CREATE, ATTACH, writes or vault access."""
     require(path.is_file() and not path.is_symlink(), "Cache not available")
@@ -222,6 +241,7 @@ def main():
     desktop = ap.add_mutually_exclusive_group()
     desktop.add_argument("--native", type=Path, help="Paired JSONL for file exclusions only")
     desktop.add_argument("--desktop", type=Path, help="Desktop OPML + JSONL directory for recovery")
+    desktop.add_argument("--desktop-root", type=Path, help="Newest completed Desktop pair after sync")
     ap.add_argument("--evidence", type=Path, help="Verified recovery package for attachment bytes")
     ap.add_argument("--sha256", help="Previously recorded SHA-256 for the evidence manifest")
     ap.add_argument("--bindings", type=Path, required=True)
@@ -242,8 +262,9 @@ def main():
     require(bool(args.evidence) == bool(args.sha256), "Incomplete attachment evidence")
     evidence = (args.evidence, args.sha256) if args.evidence else None
     native = [json.loads(row) for row in args.native.open(encoding="utf-8")] if args.native else None
+    pair = latest_desktop_pair(args.desktop_root) if args.desktop_root else args.desktop
     print(json.dumps(run(read, bindings, private_directory(args.state), args.model, now,
-                         args.zone, native=native, desktop=args.desktop, evidence=evidence)))
+                         args.zone, native=native, desktop=pair, evidence=evidence)))
 
 
 if __name__ == "__main__":
