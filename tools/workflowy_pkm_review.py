@@ -212,7 +212,13 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None, desk
                 require(digest((folder / "backup/manifest.json").read_bytes())
                         == previous["backup_sha256"], "Previous backup manifest changed")
         due, touched, removed, new = changes(rows, previous, now, zone)
-        if force:
+        focused = bool(codex and codex.get("requested_secondary"))
+        if focused:
+            require(force and hybrid and desktop, "Focused review requires a paired forced run")
+            due = {"month"}
+            # A single subject cannot discharge any whole-outline maintenance period.
+            new["clock"] = dict(previous.get("clock", {}))
+        elif force:
             due = {'day', 'week', 'month'}
             touched = set(by)
         require(not (desktop and native is not None), "Conflicting Desktop sources")

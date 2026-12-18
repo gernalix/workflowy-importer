@@ -127,8 +127,9 @@ The existing reversible writer handles all accepted operations.
 
 If Codex is unavailable, daily routing can still run and the weekly/monthly
 clocks remain due. A later sync retries Codex. The one-time owner-requested
-`force-review.json` marker in the private live state requests all three
-periods and is consumed only after a successful applied receipt. Work deferred
+`force-review.json` marker in the private live state normally requests all three
+periods. A focused secondary review is the exception described below.
+The marker is consumed only after a successful applied receipt. Work deferred
 by the write budget leaves its period due. No new scheduler or service is required. The exact model output and per-call
 receipt stay in private state outside Git. Large requests are split into
 bounded chunks, so cross-chunk relationships may be missed. The model
@@ -164,17 +165,24 @@ eligible for repeated relocation under this rule.
 
 ### Secondary semantic categories
 
-During the monthly review, Codex may suggest up to two independently useful
-secondary categories for a canonical reference subject. A secondary placement
-is a native mirror, leaving the primary node, existing links and children
-untouched. Existing mirror locations are counted, the primary category cannot
-be mirrored onto itself, and a matching owner-managed category is reused.
+During each monthly review, Codex considers the primary category and existing
+secondary paths of each eligible subject. There is no per-subject quota.
+Each additional placement must provide a distinct practical way to find the
+subject. No additions are needed when the current paths suffice. Codex should
+reuse categories and avoid synonyms, overlapping labels and speculative uses.
+The planner rejects duplicate destinations and the primary location. Each
+accepted placement is a native mirror. Existing views, links, children and
+the primary location remain intact. The normal batch budget still applies.
+Work beyond the budget leaves the period due for another review.
 The planner limits this to canonical reference leaves or linked topic branches
 with verified backlink-only descendants; arbitrary content subtrees and
 attachments are not mirrored by this rule. Generic security category names
 such as password management are allowed as category labels without allowing
-credential-bearing input. Optional owner-requested category hints are kept
-in a private one-time force marker and only their opaque subject identifier
-and safe labels enter Codex's prompt. An immediate request bypasses the quiet
-interval solely for that subject's secondary placement. Actual revision checks,
-write journal, rollback and the existing timer continue to apply.
+credential-bearing input. A private force marker with a nonempty
+`secondary_hints` map selects a focused review. Map each subject UUID to an
+empty list for an independent decision, or supply safe labels only when
+explicitly requested. The model sees opaque IDs. Its short assessment and
+the prompt digest are kept in the private call receipt, even for zero proposals.
+Only secondary placements of the requested subjects are allowed in this run.
+It bypasses their quiet interval and leaves normal maintenance clocks intact.
+Revision checks, write journal, rollback and the existing timer still apply.

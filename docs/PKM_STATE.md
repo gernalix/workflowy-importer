@@ -221,9 +221,9 @@ hybrid maintenance. Do not recreate already organized topic branches.
 ## Secondary category classification
 
 The owner approved multiple pertinent secondary placements using native
-mirrors and preserving one canonical reference. The monthly Codex planner
-now admits eligible canonical reference topics, validates the requested
-primary/secondary distinction, reuses managed categories and caps secondary
+mirrors and preserving one canonical reference. The initial monthly planner
+admitted eligible canonical reference topics, validated the requested
+primary/secondary distinction, reused managed categories and capped secondary
 locations at two. A private rehearsal returned the two owner-requested
 perspectives for the actual subject. Offline tests verify the cap, duplicate
 prevention, owner requests, reuse and rollback. A real isolated API fixture
@@ -242,5 +242,13 @@ backup agreed with the cache. An isolated restore of that post-change
 package verified all mirror relationships. The existing timer and capture
 bridge are active.
 
-Next action: regular monthly secondary classification through the
-installed hybrid maintenance, within the two-view limit.
+## Secondary classification by semantic usefulness
+
+The monthly planner now revisits eligible subjects regardless of the number
+of existing mirrors. Codex decides which additional paths are useful, including
+the option of leaving the outline unchanged. A focused request can select a
+subject without suggesting categories. It preserves the periodic review
+clocks and excludes unrelated work. Operational batch limits remain in force.
+
+Next action: verify the integrated source on the installed hybrid service,
+compare the private decision with authenticated readback, and record the result.

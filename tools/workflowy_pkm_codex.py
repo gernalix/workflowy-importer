@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from workflowy_importer.pkm_backup import encode, index, private_directory, require, save
+from workflowy_importer.pkm_backup import digest, encode, index, private_directory, require, save
 from workflowy_importer.pkm_hybrid import KINDS, payloads
 from workflowy_importer.pkm_sandbox import revision
 
@@ -60,29 +60,41 @@ existing category ID with an empty label. Reuse an existing appropriate category
 One linked topic can justify its parent category where needed; avoid a redundant
 label identical to the topic and avoid needless extra levels. Topics with
 different subjects may use different categories.
-secondary means a canonical reference subject has an independently useful
-additional classification. Preserve its primary location and put a live
-mirror in a complementary category. Use source=subject ID, target=existing
+secondary is for secondary_subject=true. Reassess the primary_category and
+all existing secondary_categories together each month. Decide how many additional
+categories are useful, including none. There is no quota per subject. Each
+new mirror must give the owner a distinct, practical way to find the subject.
+Prefer reusing suitable categories. Create a broad reusable one only when
+it adds a meaningful retrieval path. Avoid synonyms, overlapping categories,
+speculative uses and cataloguing every possible feature or platform. If the
+current paths are sufficient, propose no additions. Preserve the primary and
+existing views. Use one operation per new destination, source=subject ID, target=existing
 category ID with empty label, or target=reference and a new broad category
-label. Keep items empty. Respect secondary_slots and existing
-secondary_categories. Avoid synonyms of the primary category and avoid
-unnecessary classification. Owner_category_hints are explicit classification
-preferences for this run; prioritize applicable hints. The subject may be a
-well-known software product with multiple genuinely distinct uses or platforms.
+label in Italian. Keep items empty. If supplied, owner_category_hints are
+explicit preferences for this run. Prioritize applicable hints.
 Never remove real content.
-No more than ten operations total. For unused fields
+Return at most ten operations in this batch. For unused fields
 use empty strings or an empty array. All proposals undergo strict local verification.
 The readonly_context list gives structural and sanitized title context for
 existing protected material. It has no actionable IDs. Never propose changes to
 those items and do not invent IDs. Review the following JSON, including periods:
 """
 
+FOCUSED = """This is a focused secondary review. Only propose secondary operations
+for the supplied secondary_subject rows. Provide a brief assessment in Italian
+explaining the distinct usefulness of existing and proposed paths or why no
+additional path is warranted. Do not quote private notes or include IDs.\n"""
+
 
 def advise(rows, roots, now, files, managed, periods, dest, *, hints=None):
     folder = private_directory(dest)
     schema = folder / "schema.json"
-    save(schema, encode(SCHEMA))
     requests, _ = payloads(rows, roots, now, files, managed, periods, hints=hints)
+    spec = SCHEMA
+    if hints:
+        spec = {**SCHEMA, "required": ["operations", "assessment"],
+                "properties": {**SCHEMA["properties"], "assessment": {"type": "string"}}}
+    save(schema, encode(spec))
     operations = []
     calls = []
     for i, payload in enumerate(requests):
@@ -101,7 +113,8 @@ def advise(rows, roots, now, files, managed, periods, dest, *, hints=None):
             env = {k: v for k, v in os.environ.items()
                    if k in {"HOME", "PATH", "LANG", "LC_ALL", "XDG_RUNTIME_DIR", "USER", "LOGNAME",
                             "SHELL", "CODEX_HOME", "SSL_CERT_FILE", "SSL_CERT_DIR"}}
-            proc = subprocess.run(cmd, input=INSTRUCTIONS + encode(payload).decode(),
+            prompt = INSTRUCTIONS + (FOCUSED if hints else "") + encode(payload).decode()
+            proc = subprocess.run(cmd, input=prompt,
                                   capture_output=True, text=True, timeout=180, env=env)
         require(proc.returncode == 0, "Codex CLI failed")
         events = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
@@ -115,8 +128,11 @@ def advise(rows, roots, now, files, managed, periods, dest, *, hints=None):
         messages = [item["text"] for item in items if item.get("type") == "agent_message"]
         require(messages, "No structured Codex response")
         output = json.loads(messages[-1])
-        require(set(output) == {"operations"} and isinstance(output["operations"], list)
+        require(set(output) == set(spec["required"]) and isinstance(output["operations"], list)
                 and len(output["operations"]) <= 10, "Invalid Codex response")
+        if hints:
+            require(isinstance(output["assessment"], str) and output["assessment"].strip(),
+                    "Missing focused assessment")
         visible = {item["id"] for item in payload["items"]} | set(roots)
         for op in output["operations"]:
             require(isinstance(op, dict) and set(op) == {"kind", "source", "target", "items", "label"}
@@ -128,11 +144,14 @@ def advise(rows, roots, now, files, managed, periods, dest, *, hints=None):
                     "Unknown Codex reference")
         operations.extend(output["operations"])
         calls.append({"items": len(payload["items"]), "context": len(payload.get("readonly_context", [])),
+                      "prompt_sha256": digest(prompt.encode()),
                       "proposals": len(output["operations"]),
                       "usage": done[0].get("usage", {})})
+        if hints:
+            calls[-1]["assessment"] = output["assessment"]
         save(folder / f"call-{i:03d}.json", encode(calls[-1]))
     proposal = {"base": revision(index(rows)), "at": now, "periods": sorted(periods),
-                "operations": operations[:10], "calls": len(calls),
+                "operations": operations, "calls": len(calls),
                 "context_items": sum(c["context"] for c in calls),
                 "requested_secondary": sorted(hints or {})}
     save(folder / "proposal.json", encode(proposal))

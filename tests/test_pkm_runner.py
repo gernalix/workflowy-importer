@@ -12,11 +12,12 @@ from unittest.mock import patch
 
 from test_pkm_review import DAY, NOW, ROOTS, ZONE, index, key, sample
 from workflowy_importer.cache import connect, refresh_cache
-from workflowy_importer.pkm_backup import RecoveryError
+from workflowy_importer.pkm_backup import RecoveryError, digest
 from workflowy_importer.pkm_sandbox import ancestry
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "tools"), *sys.path]):
     import workflowy_pkm_review as runner
+    import workflowy_pkm_codex as advisor
     from workflowy_pkm_semantic import documents, windows
 
 
@@ -71,6 +72,43 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(resumed["effective"], ["month", "week"])
         self.assertEqual(resumed["deferred"], 2)
         self.assertEqual(self.drive(NOW+DAY)["touched"], 2)
+
+    def test_scoped_assessment_without_hints_does_not_consume_due_periods(self):
+        self.drive()
+        cursor = self.root / "last.json"
+        previous = json.loads(cursor.read_bytes())
+        index(self.rows)[key(11)]["parent_id"] = ROOTS["reference"]
+        at = NOW + 32*DAY
+        focus = {key(11): []}
+        assessment = "Le categorie attuali coprono gli usi documentati."
+        output = {"operations": [], "assessment": assessment}
+        events = [{"type": "item.completed",
+                   "item": {"type": "agent_message", "text": json.dumps(output)}},
+                  {"type": "turn.completed"}]
+        proc = SimpleNamespace(returncode=0, stdout="\n".join(map(json.dumps, events)))
+        with patch.object(advisor.subprocess, "run", return_value=proc) as call:
+            path = advisor.advise(self.rows, ROOTS, at, {key(20)}, {}, {"month"},
+                                  self.root / "advisor", hints=focus)
+        prompt = call.call_args.kwargs["input"]
+        info = json.loads((path.parent / "call-000.json").read_bytes())
+        self.assertEqual(info["prompt_sha256"], digest(prompt.encode()))
+        self.assertEqual(info["assessment"], assessment)
+        self.assertNotIn(key(11), prompt)
+        self.assertNotIn("secondary_slots", prompt)
+        self.assertNotIn("owner_category_hints", json.loads(prompt.splitlines()[-1])["items"][0])
+        proposal = json.loads(path.read_bytes())
+        self.assertEqual(proposal["requested_secondary"], list(focus))
+        with patch.object(runner, "paired_backup", return_value="paired"), \
+                patch.object(runner, "read_native", return_value=native_rows(self.rows)), \
+                patch.object(runner, "analyze", side_effect=AssertionError("Unrelated daily work")):
+            result = runner.run(lambda: self.rows, ROOTS, self.root, self.root / "model", at, ZONE,
+                                desktop=self.root / "pair", hybrid=True, force=True, codex=proposal)
+        self.assertEqual(result["effective"], ["month"])
+        self.assertEqual(result["changes"], 0)
+        current = json.loads(cursor.read_bytes())
+        self.assertEqual(current["clock"], previous["clock"])
+        self.assertIn(key(11), current["deferred"])
+        self.assertEqual(runner.changes(self.rows, current, at, ZONE)[0], {"day", "week", "month"})
 
     def test_reject_crossed_native_snapshot_and_concurrent_edit(self):
         other = copy.deepcopy(self.rows)

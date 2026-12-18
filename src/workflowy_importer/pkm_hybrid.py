@@ -23,7 +23,6 @@ LABEL = re.compile(r"[\wÀ-ÿ][\wÀ-ÿ '’\-]{2,49}", re.UNICODE)
 KINDS = {"duplicate", "link", "archive", "route", "group", "merge", "retire", "topic_group", "secondary"}
 WEEK = {"duplicate", "link", "archive", "route"}
 MONTH = {"group", "merge", "retire", "topic_group", "secondary"}
-MAX_SECONDARY = 2
 GENERIC_SECURITY_LABEL = re.compile(
     r"(?i)(?:gestione (?:delle )?password|gestori? (?:di )?password|password manager|"
     r"password e autenticazione|autenticazione e password)"
@@ -93,10 +92,9 @@ def reference_subjects(by, kids, roots, files, managed):
             continue
         if kids.get(k) and not backlink_only_children(k, by, kids, automatic, files):
             continue
-        existing = secondary_destinations(k, by, kids, automatic, views)
         declared = set(row["data"].get("mirror", {}).get("mirror_ids", []))
         observed = {n["id"] for n in views.get(k, ())}
-        if declared - observed or len(existing) >= MAX_SECONDARY:
+        if declared - observed:
             continue
         results.add(k)
     return results
@@ -226,8 +224,10 @@ def candidates(rows, roots, at, files, managed, *, requested=()):
         if key in eligible_secondary:
             labels[key]["primary_category"] = visible(by[parent]["name"])
             existing = secondary_destinations(key, by, kids, automatic, views)
-            labels[key]["secondary_categories"] = [visible(by[p]["name"]) for p in existing if p in by]
-            labels[key]["secondary_slots"] = MAX_SECONDARY - len(existing)
+            labels[key]["secondary_categories"] = [
+                visible(by[p]["name"]) for p in existing
+                if p in by and blocked.isdisjoint(ancestry(by, p))
+            ]
     return by, kids, leaves, cats, direct_days, aliases, labels
 
 
@@ -270,14 +270,14 @@ def payloads(rows, roots, at, files, managed, periods, *, hints=None):
     _, _, _, _, _, aliases, labels = candidates(rows, roots, at, files, managed, requested=hints)
     for key, suggestions in hints.items():
         require(key in labels and labels[key]["secondary_subject"] and isinstance(suggestions, list)
-                and 0 < len(suggestions) <= MAX_SECONDARY
                 and all(isinstance(s, str) and safe_category_label(s) for s in suggestions),
                 "Invalid requested secondary classification")
-        labels[key]["owner_category_hints"] = suggestions
+        # An empty list selects the subject without suggesting any destinations.
+        if suggestions:
+            labels[key]["owner_category_hints"] = suggestions
     if hints:
-        for key in labels:
-            if key not in hints:
-                labels[key]["secondary_subject"] = False
+        require(set(periods) == {"month"}, "Expected a focused monthly review")
+        labels = {key: item for key, item in labels.items() if key in hints or item["category"]}
     # Keep siblings together where possible, and bound each request including notes.
     records = sorted(labels.values(), key=lambda n: (not n["category"], n["parent"], n["id"]))
     batch = []
@@ -299,6 +299,8 @@ def payloads(rows, roots, at, files, managed, periods, *, hints=None):
             result[i//80]["readonly_context"] = chunk
         else:
             result.append({"periods": sorted(periods), "items": [], "readonly_context": chunk})
+    if hints:
+        result = [p for p in result if any(n["secondary_subject"] for n in p["items"])]
     return result, {alias: key for key, alias in aliases.items()}
 
 
@@ -323,6 +325,10 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
     deferred = set()
     secondary_written = set()
     requested_secondary = set(proposal.get("requested_secondary", ()))
+    if requested_secondary:
+        require(periods == {"month"} and not daily["changes"]
+                and all(k in labels and labels[k]["secondary_subject"] for k in requested_secondary),
+                "Invalid focused review")
 
     def bucket(d):
         key = own.get("quarantine")
@@ -353,6 +359,7 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
         if dest != roots["reference"]:
             category(dest)
             return dest
+        label = re.sub(" +", " ", label.strip(" "))
         require(safe_category_label(label)
                 and all(text(by[k]).casefold() != label.casefold() for k in subjects),
                 "Invalid or redundant category")
@@ -378,6 +385,7 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
         try:
             require(set(op) == {"kind", "source", "target", "items", "label"}, "Malformed model operation")
             kind = op["kind"]
+            require(not requested_secondary or kind == "secondary", "Outside focused review")
             require((kind in WEEK and "week" in periods) or (kind in MONTH and "month" in periods),
                     "Operation outside period")
             src, dst = lookup.get(op["source"]), lookup.get(op["target"])
@@ -442,11 +450,11 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
                 require(src in reference_subjects(d.by, children_of(d.by.values()), roots, files, managed),
                         "Secondary subject is no longer eligible")
                 primary = by[src]["parent_id"]
-                require(dst != primary and (dst != roots["reference"] or
-                        op["label"].casefold() != text(by[primary]).casefold()),
-                        "Primary category cannot be a secondary view")
+                # "reference" can mean create a subcategory, even for a loose reference.
                 target = category_destination(d, dst, op["label"], [src])
-                require(target != primary and target not in secondary_destinations(
+                require(target != primary and text(d.by[target]).casefold() != text(by[primary]).casefold(),
+                        "Primary category cannot be a secondary view")
+                require(target not in secondary_destinations(
                     src, d.by, children_of(d.by.values())), "Duplicate secondary view")
                 d.mirror(src, target)
             elif kind == "group":
@@ -480,7 +488,7 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
                 d.move(src, target, quarantine=True)
             added = d.changes[len(draft.changes):]
             require(added, "No effective change")
-            if len(d.changes) > limit + 2:
+            if accepted >= limit or len(d.changes) > limit + 2:
                 deferred.add("week" if kind in WEEK else "month")
                 continue
             d.plan()

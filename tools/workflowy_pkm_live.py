@@ -86,10 +86,10 @@ def cycle(args):
         force = force_file.is_file()
         require(not force_file.is_symlink(), "Invalid force marker")
         hints = read(force_file).get("secondary_hints", {}) if force else {}
-        require(isinstance(hints, dict), "Invalid secondary hints")
+        require(isinstance(hints, dict) and (not hints or args.hybrid), "Invalid secondary hints")
         due = changes(rows, prior, now, args.zone)[0]
         if force:
-            due = {"day", "week", "month"}
+            due = {"month"} if hints else {"day", "week", "month"}
         if not due:
             return {"status": "not_due", "live_writes": 0}
         roots = read(args.bindings)

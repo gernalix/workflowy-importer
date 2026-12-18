@@ -207,7 +207,7 @@ class HybridTests(unittest.TestCase):
         self.assertEqual(loose_linked_topics(by, children_of(rows), ROOTS, ()), {key(54)})
         self.assertFalse(loose_linked_topics(by, children_of(rows), ROOTS, {key(55)}))
 
-    def test_secondary_categories_preserve_primary_and_backlinks_and_enforce_cap(self):
+    def test_secondary_categories_preserve_primary_backlinks_and_remain_eligible(self):
         rows = self._linked_topics_fixture()
         stage = Draft(rows, NOW-2*DAY)
         primary = stage.create(ROOTS["reference"], "Sicurezza digitale")
@@ -215,33 +215,93 @@ class HybridTests(unittest.TestCase):
         rows = list(stage.by.values())
         by = index(rows)
         managed = {"categories": {primary: "Sicurezza digitale"}}
-        requested = {key(51): ["App Android", "Gestione password"]}
+        requested = {key(51): ["App Android", "Gestione password", "Estensioni browser"]}
         _, _, _, _, _, a, labels = candidates(rows, ROOTS, NOW, (), managed, requested=requested)
         self.assertTrue(labels[key(51)]["secondary_subject"])
         req, _ = payloads(rows, ROOTS, NOW, (), managed, {"month"}, hints=requested)
         hinted = [n for batch in req for n in batch["items"] if n.get("owner_category_hints")]
         self.assertEqual(len(hinted), 1)
+        self.assertEqual(hinted[0]["owner_category_hints"], requested[key(51)])
+        self.assertNotIn("secondary_slots", hinted[0])
         daily = suggest(rows, ROOTS, NOW, set(), set(), {}, [], managed=managed)
         proposal = {"base": revision(by), "at": NOW, "periods": ["month"], "calls": 1,
                     "requested_secondary": [key(51)], "operations": [
                         operation("secondary", a[key(51)], "reference", label="Sicurezza digitale"),
                         operation("secondary", a[key(51)], "reference", label="App Android"),
-                        operation("secondary", a[key(51)], "reference", label="App Android"),
+                        operation("secondary", a[key(51)], "reference", label="App  Android"),
                         operation("secondary", a[key(51)], "reference", label="Gestione password"),
-                        operation("secondary", a[key(51)], "reference", label="Un'altra categoria"),
+                        operation("secondary", a[key(51)], "reference", label="Estensioni browser"),
                     ]}
         plan = consolidate(rows, ROOTS, NOW, (), managed, daily, proposal)
-        self.assertEqual(plan["reasons"]["codex_secondary"], 2)
-        self.assertEqual(plan["codex"]["rejected"], 3)
+        self.assertEqual(plan["reasons"]["codex_secondary"], 3)
+        self.assertEqual(plan["codex"]["rejected"], 2)
         after = index(transition(rows, plan))
         self.assertEqual(after[key(51)]["parent_id"], primary)
         self.assertEqual(after[key(51)]["name"], by[key(51)]["name"])
         views = secondary_destinations(key(51), after, children_of(after.values()))
-        self.assertEqual({after[k]["name"] for k in views}, {"App Android", "Gestione password"})
+        self.assertEqual({after[k]["name"] for k in views}, set(requested[key(51)]))
         self.assertEqual(backlink_views(after, children_of(after.values())), backlink_views(by, children_of(rows)))
         self.assertEqual(after[key(9)], by[key(9)])
-        self.assertNotIn(key(51), reference_subjects(after, children_of(after.values()), ROOTS, (), ownership(list(after.values()), plan, managed)))
+        ledger = ownership(list(after.values()), plan, managed)
+        self.assertIn(key(51), reference_subjects(after, children_of(after.values()), ROOTS, (), ledger))
         self.assertEqual(index(transition(list(after.values()), plan, undo=True)), by)
+
+    def test_unhinted_review_with_existing_views_is_scoped_and_repeatable(self):
+        stage = Draft(self._linked_topics_fixture(), NOW - DAY)
+        primary = stage.create(ROOTS["reference"], "Software")
+        stage.move(key(51), primary)
+        managed = {"categories": {primary: "Software"}}
+        for label in ("Fotografia", "Grafica"):
+            target = stage.create(ROOTS["reference"], label)
+            managed["categories"][target] = label
+            stage.mirror(key(51), target)
+        requested = {key(51): []}
+        for attempt in range(2):
+            rows = list(stage.by.values())
+            req, lookup = payloads(rows, ROOTS, NOW, (), managed, {"month"}, hints=requested)
+            subject, = [n for p in req for n in p["items"] if n["secondary_subject"]]
+            self.assertEqual(lookup[subject["id"]], key(51))
+            self.assertNotIn("owner_category_hints", subject)
+            self.assertNotIn("secondary_slots", subject)
+            self.assertEqual(len(subject["secondary_categories"]), 2 + attempt)
+            self.assertNotIn(key(51), str(req))
+            aliases = candidates(rows, ROOTS, NOW, (), managed, requested=requested)[-2]
+            proposal = {"base": revision(stage.by), "at": NOW, "periods": ["month"],
+                        "requested_secondary": [key(51)], "calls": 1, "operations": [
+                            operation("secondary", subject["id"], "reference", label="Audio"),
+                            operation("secondary", subject["id"], "reference", label="Grafica"),
+                            operation("topic_group", target="reference", items=[aliases[key(54)]],
+                                      label="Comunicazione")]}
+            daily = suggest(rows, ROOTS, NOW, set(), set(), {}, [], managed=managed)
+            plan = consolidate(rows, ROOTS, NOW, (), managed, daily, proposal)
+            self.assertEqual(plan["codex"]["accepted"], 1 - attempt)
+            self.assertEqual(plan["codex"]["rejected"], 2 + attempt)
+            after = transition(rows, plan)
+            self.assertEqual(index(transition(after, plan, undo=True)), stage.by)
+            self.assertEqual(index(after)[key(54)], stage.by[key(54)])
+            managed = ownership(after, plan, managed)
+            stage = Draft(after, NOW)
+        self.assertEqual(plan["changes"], [])
+
+    def test_periodic_secondary_review_resumes_after_batch_budget(self):
+        rows = self.rows
+        managed = {}
+        labels = ["Fotografia", "Ottica", "Viaggi", "Paesaggi", "Astronomia", "Attrezzatura"]
+        for i in range(3):
+            at = NOW + i * DAY
+            a, items = candidates(rows, ROOTS, at, self.files, managed)[-2:]
+            existing = items[key(40)]["secondary_categories"]
+            self.assertEqual(set(existing), set(labels[:2*i]))
+            daily = suggest(rows, ROOTS, at, set(), set(), {}, [], managed=managed)
+            proposal = {"base": revision(index(rows)), "at": at, "periods": ["month"],
+                        "calls": 1, "operations": [
+                            operation("secondary", a[key(40)], "reference", label=label)
+                            for label in labels if label not in existing]}
+            plan = consolidate(rows, ROOTS, at, self.files, managed, daily, proposal, limit=4)
+            self.assertEqual(plan["codex"]["deferred_periods"], ["month"] if i < 2 else [])
+            rows = transition(rows, plan)
+            managed = ownership(rows, plan, managed)
+        self.assertEqual(len(secondary_destinations(key(40), index(rows), children_of(rows))), 6)
 
     def test_secondary_reuses_existing_category_and_respects_recent_request_scope(self):
         rows = self._linked_topics_fixture()
