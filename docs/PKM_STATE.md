@@ -15,8 +15,9 @@ projection, bridge, cache, schedulers and other consumers retain their owners.
 - A manual Desktop export and separate authenticated read of the official
   API are held privately. Neither the snapshots, identifiers, private
   paths, plans, model output nor their content hashes belong in Git.
-- No reset, cloud edits, new schedules or activation have been authorized.
-  The original outline must remain intact pending an explicit decision.
+- The initial read-only gate was respected. After review, the owner explicitly
+  confirmed a full reset while retaining the verified recovery package. This
+  does not authorize ongoing writes by a scheduled process or emptying trash.
 
 - The manual native pair matched the independent copy. Two cloud exports
   agreed. The offline rehearsal reconstructed the full current snapshot in a
@@ -30,7 +31,14 @@ projection, bridge, cache, schedulers and other consumers retain their owners.
 - Fedora offline validation: run `mv-workflow check --mapped --base origin/main`
   on the checkpoint. The private validation receipt names the exact SHA.
 
+- The owner selected a fresh start, not the rehearsed historical archive.
+  A second local disk passed an independent restore. The pre-reset manual
+  pair matched the first pair and the fresh cloud export matched all rows.
+  A readable local impact report is stored with recovery material. No
+  production write is implied by these checks.
+
 ## Next action
 
-Evaluate daily, weekly and monthly proposals and reversible operations on the
-isolated copy. Keep all live writes disabled pending an explicit decision.
+Execute the approved cutover under the single-writer guard, preserving native
+system destinations and all backup material. Read back Desktop and cloud
+state, then validate maintenance on isolated data only.
