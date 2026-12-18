@@ -4,7 +4,10 @@ import unittest
 from test_pkm_review import sample, ROOTS, NOW
 from test_pkm_recovery import item, key
 from workflowy_importer.pkm_backup import index, RecoveryError
-from workflowy_importer.pkm_hybrid import candidates, consolidate, loose_linked_topics, payloads
+from workflowy_importer.pkm_hybrid import (
+    candidates, consolidate, loose_linked_topics, payloads, reference_subjects,
+    secondary_destinations,
+)
 from workflowy_importer.pkm_review import backlink_views, ownership, routing_origins, suggest
 from workflowy_importer.pkm_recovery import children_of, origin
 from workflowy_importer.links import workflowy_url
@@ -203,6 +206,69 @@ class HybridTests(unittest.TestCase):
         by = index(rows)
         self.assertEqual(loose_linked_topics(by, children_of(rows), ROOTS, ()), {key(54)})
         self.assertFalse(loose_linked_topics(by, children_of(rows), ROOTS, {key(55)}))
+
+    def test_secondary_categories_preserve_primary_and_backlinks_and_enforce_cap(self):
+        rows = self._linked_topics_fixture()
+        stage = Draft(rows, NOW-2*DAY)
+        primary = stage.create(ROOTS["reference"], "Sicurezza digitale")
+        stage.move(key(51), primary)
+        rows = list(stage.by.values())
+        by = index(rows)
+        managed = {"categories": {primary: "Sicurezza digitale"}}
+        requested = {key(51): ["App Android", "Gestione password"]}
+        _, _, _, _, _, a, labels = candidates(rows, ROOTS, NOW, (), managed, requested=requested)
+        self.assertTrue(labels[key(51)]["secondary_subject"])
+        req, _ = payloads(rows, ROOTS, NOW, (), managed, {"month"}, hints=requested)
+        hinted = [n for batch in req for n in batch["items"] if n.get("owner_category_hints")]
+        self.assertEqual(len(hinted), 1)
+        daily = suggest(rows, ROOTS, NOW, set(), set(), {}, [], managed=managed)
+        proposal = {"base": revision(by), "at": NOW, "periods": ["month"], "calls": 1,
+                    "requested_secondary": [key(51)], "operations": [
+                        operation("secondary", a[key(51)], "reference", label="Sicurezza digitale"),
+                        operation("secondary", a[key(51)], "reference", label="App Android"),
+                        operation("secondary", a[key(51)], "reference", label="App Android"),
+                        operation("secondary", a[key(51)], "reference", label="Gestione password"),
+                        operation("secondary", a[key(51)], "reference", label="Un'altra categoria"),
+                    ]}
+        plan = consolidate(rows, ROOTS, NOW, (), managed, daily, proposal)
+        self.assertEqual(plan["reasons"]["codex_secondary"], 2)
+        self.assertEqual(plan["codex"]["rejected"], 3)
+        after = index(transition(rows, plan))
+        self.assertEqual(after[key(51)]["parent_id"], primary)
+        self.assertEqual(after[key(51)]["name"], by[key(51)]["name"])
+        views = secondary_destinations(key(51), after, children_of(after.values()))
+        self.assertEqual({after[k]["name"] for k in views}, {"App Android", "Gestione password"})
+        self.assertEqual(backlink_views(after, children_of(after.values())), backlink_views(by, children_of(rows)))
+        self.assertEqual(after[key(9)], by[key(9)])
+        self.assertNotIn(key(51), reference_subjects(after, children_of(after.values()), ROOTS, (), ownership(list(after.values()), plan, managed)))
+        self.assertEqual(index(transition(list(after.values()), plan, undo=True)), by)
+
+    def test_secondary_reuses_existing_category_and_respects_recent_request_scope(self):
+        rows = self._linked_topics_fixture()
+        stage = Draft(rows, NOW-60)
+        primary = stage.create(ROOTS["reference"], "Software")
+        target = stage.create(ROOTS["reference"], "App Android")
+        stage.move(key(51), primary)
+        stage.edit(key(51), name="Applicazioni")
+        # Set the exact source's timestamp recent to exercise explicit request handling.
+        stage.by[key(51)]["modifiedAt"] = NOW-60
+        rows = list(stage.by.values())
+        by = index(rows)
+        managed = {"categories": {primary: "Software", target: "App Android"}}
+        self.assertNotIn(key(51), candidates(rows, ROOTS, NOW, (), managed)[-1])
+        _, _, _, _, _, a, labels = candidates(rows, ROOTS, NOW, (), managed, requested={key(51)})
+        self.assertTrue(labels[key(51)]["secondary_subject"])
+        # The target is recent, but explicit category-name reuse uses its owner ledger
+        # and verifies its current primary placement without modifying the category.
+        daily = suggest(rows, ROOTS, NOW, set(), set(), {}, [], managed=managed)
+        proposal = {"base": revision(by), "at": NOW, "periods": ["month"], "calls": 1,
+                    "requested_secondary": [key(51)], "operations": [
+                        operation("secondary", a[key(51)], "reference", label="App Android")]}
+        plan = consolidate(rows, ROOTS, NOW, (), managed, daily, proposal)
+        self.assertEqual(plan["reasons"]["codex_secondary"], 1)
+        self.assertFalse(any(c["kind"]=="create" for c in plan["changes"]))
+        self.assertEqual(secondary_destinations(key(51), index(transition(rows, plan)),
+                                               children_of(transition(rows, plan))), [target])
 
     def test_period_isolation_and_unknown_id(self):
         a, _, daily = self.prepare()

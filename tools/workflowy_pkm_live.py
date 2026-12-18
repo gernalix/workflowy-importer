@@ -85,6 +85,8 @@ def cycle(args):
         force_file = state / "force-review.json"
         force = force_file.is_file()
         require(not force_file.is_symlink(), "Invalid force marker")
+        hints = read(force_file).get("secondary_hints", {}) if force else {}
+        require(isinstance(hints, dict), "Invalid secondary hints")
         due = changes(rows, prior, now, args.zone)[0]
         if force:
             due = {"day", "week", "month"}
@@ -107,7 +109,7 @@ def cycle(args):
                 reconcile(native, rows, [n for n in rows if n["parent_id"] is None],
                           (pair / "backup.opml").read_bytes())
                 attempt = Path(tempfile.mkdtemp(prefix="codex-", dir=state))
-                codex_plan = advise(rows, roots, now, files, managed, codex_due, attempt)
+                codex_plan = advise(rows, roots, now, files, managed, codex_due, attempt, hints=hints)
             except Exception:
                 if "day" not in due or force:
                     raise

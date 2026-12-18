@@ -217,3 +217,18 @@ consumed, the transaction is clear and the existing timer is active.
 
 Next action: regular monthly topic classification via the installed
 hybrid maintenance. Do not recreate already organized topic branches.
+
+## Secondary category classification
+
+The owner approved multiple pertinent secondary placements using native
+mirrors and preserving one canonical reference. The monthly Codex planner
+now admits eligible canonical reference topics, validates the requested
+primary/secondary distinction, reuses managed categories and caps secondary
+locations at two. A private rehearsal returned the two owner-requested
+perspectives for the actual subject. Offline tests verify the cap, duplicate
+prevention, owner requests, reuse and rollback. A real isolated API fixture
+with a topic, two mirrors and a shared child proved text changes both from
+a mirror and from the original propagate to all three locations. All
+temporary nodes were removed and the preexisting outline was verified.
+Next, integrate and run the actual one-time review, then verify the
+canonical subject and the two secondary mirror positions.

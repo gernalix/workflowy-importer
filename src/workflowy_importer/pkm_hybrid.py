@@ -20,9 +20,14 @@ PRIVATE = re.compile(
     r"\b\d{6,}\b|\b\d{6}-\d{4}\b|https?://|\b(?:sk-|ghp_|github_pat_)\S+)"
 )
 LABEL = re.compile(r"[\wÀ-ÿ][\wÀ-ÿ '’\-]{2,49}", re.UNICODE)
-KINDS = {"duplicate", "link", "archive", "route", "group", "merge", "retire", "topic_group"}
+KINDS = {"duplicate", "link", "archive", "route", "group", "merge", "retire", "topic_group", "secondary"}
 WEEK = {"duplicate", "link", "archive", "route"}
-MONTH = {"group", "merge", "retire", "topic_group"}
+MONTH = {"group", "merge", "retire", "topic_group", "secondary"}
+MAX_SECONDARY = 2
+GENERIC_SECURITY_LABEL = re.compile(
+    r"(?i)(?:gestione (?:delle )?password|gestori? (?:di )?password|password manager|"
+    r"password e autenticazione|autenticazione e password)"
+)
 ADDRESS = re.compile(r"""(?i)(?:https?://|workflowy://)[^\s<>"']+""")
 
 
@@ -32,6 +37,69 @@ def redacted(value):
 
 def visible(value):
     return redacted(text({"name": value or ""}))
+
+
+def safe_category_label(label):
+    """Generic security topics are legitimate labels, never credential values."""
+    return bool(LABEL.fullmatch(label) and not OWNER.search(label)
+                and (GENERIC_SECURITY_LABEL.fullmatch(label)
+                     or not (PRIVATE.search(label) or RISK.search(label))))
+
+
+def backlink_only_children(key, by, kids, automatic, files):
+    containers = kids.get(key, ())
+    return bool(containers and any(kids.get(c["id"]) for c in containers)
+                and all(c["id"] not in files and not c["name"] and not c.get("note")
+                        and not c["completed"] and origin(c) == c["id"] and not c["data"].get("mirror")
+                        and c["data"]["layoutMode"] == "bullets"
+                        and all(n["id"] in automatic and n["id"] not in files
+                                for n in kids.get(c["id"], ())) for c in containers))
+
+
+def mirror_locations(by):
+    views = collections.defaultdict(list)
+    for n in by.values():
+        source = origin(n)
+        if source is not None and source != n["id"]:
+            views[source].append(n)
+    return views
+
+
+def secondary_destinations(key, by, kids, automatic=None, views=None):
+    if automatic is None:
+        automatic = backlink_views(by, kids)
+    if views is None:
+        views = mirror_locations(by)
+    return [n["parent_id"] for n in views.get(key, ()) if n["id"] not in automatic]
+
+
+def reference_subjects(by, kids, roots, files, managed):
+    """Canonical references and linked-topic branches with safe secondary views."""
+    automatic = backlink_views(by, kids)
+    views = mirror_locations(by)
+    owned = managed.get("categories", {})
+    results = set()
+    for k, row in by.items():
+        parent = row["parent_id"]
+        if (k in roots.values() or k in owned or k in files or origin(row) != k
+                or not text(row) or row["completed"]
+                or parent not in by or row["data"]["layoutMode"] not in {"bullets", "todo", "h1", "h2", "h3"}):
+            continue
+        if parent != roots["reference"] and (
+            parent not in owned or by[parent]["parent_id"] != roots["reference"]
+            or by[parent]["name"] != owned[parent] or origin(by[parent]) != parent
+            or by[parent]["completed"]
+        ):
+            continue
+        if kids.get(k) and not backlink_only_children(k, by, kids, automatic, files):
+            continue
+        existing = secondary_destinations(k, by, kids, automatic, views)
+        declared = set(row["data"].get("mirror", {}).get("mirror_ids", []))
+        observed = {n["id"] for n in views.get(k, ())}
+        if declared - observed or len(existing) >= MAX_SECONDARY:
+            continue
+        results.add(k)
+    return results
 
 
 def loose_linked_topics(by, kids, roots, files):
@@ -52,20 +120,12 @@ def loose_linked_topics(by, kids, roots, files):
                 or origin(row) != k or row.get("note") or row["completed"]
                 or row["data"].get("mirror") or not text(row)):
             continue
-        containers = kids.get(k, ())
-        if not any(kids.get(c["id"]) for c in containers):
-            continue
-        if all(c["id"] not in protected and not c["name"] and not c.get("note")
-               and not c["completed"] and origin(c) == c["id"] and not c["data"].get("mirror")
-               and c["data"]["layoutMode"] == "bullets"
-               and all(n["id"] in automatic and n["id"] not in protected
-                       for n in kids.get(c["id"], ()))
-               for c in containers):
+        if backlink_only_children(k, by, kids, automatic, protected):
             result.add(k)
     return result
 
 
-def candidates(rows, roots, at, files, managed):
+def candidates(rows, roots, at, files, managed, *, requested=()):
     by = index(rows)
     validate_roots(by, roots)
     kids = children_of(rows)
@@ -74,6 +134,9 @@ def candidates(rows, roots, at, files, managed):
     routing = routing_origins(by, kids)
     loose_topics = loose_linked_topics(by, kids, roots, files)
     linked_topics = set()
+    secondary_subjects = reference_subjects(by, kids, roots, files, managed)
+    eligible_secondary = set()
+    requested = set(requested)
     owned = managed.get("categories", {})
     labels = {}
     leaves = set()
@@ -86,7 +149,10 @@ def candidates(rows, roots, at, files, managed):
     for k, n in by.items():
         raw = (n.get("name") or "") + " " + (n.get("note") or "")
         scrubbed = redacted(raw)
-        if (RISK.search(scrubbed) or PRIVATE.search(scrubbed) or OWNER.search(raw)
+        abstract_title = (k in owned and owned[k] == n["name"] and not n.get("note")
+                          and safe_category_label(n["name"]))
+        if ((not abstract_title and (RISK.search(scrubbed) or PRIVATE.search(scrubbed)
+                                    or OWNER.search(raw)))
                 or n["data"]["layoutMode"] in PROTECTED_LAYOUTS):
             blocked.add(k)
     for k, n in by.items():
@@ -95,9 +161,12 @@ def candidates(rows, roots, at, files, managed):
             continue
         if not text(n) or origin(n) != k:
             continue
-        if k not in loose_topics and (k not in routing or k[-12:] in incoming):
+        if k not in loose_topics and k not in secondary_subjects and (k not in routing or k[-12:] in incoming):
             continue
-        if n.get("modifiedAt") is None or n["modifiedAt"] > at - 900:
+        # The owner may request an immediate secondary review of a specific ID.
+        # All other operations keep the normal quiet interval and exact CAS.
+        recent = n.get("modifiedAt") is None or n["modifiedAt"] > at - 900
+        if recent and not (k in requested and k in secondary_subjects):
             continue
         if len(path) >= 2 and path[0] == roots["calendar"]:
             depth = next((i for i in (1, 3) if len(path) > i
@@ -107,6 +176,12 @@ def candidates(rows, roots, at, files, managed):
             direct_days.add(k)
         if k in loose_topics:
             linked_topics.add(k)
+        elif k in secondary_subjects:
+            eligible_secondary.add(k)
+            if not recent and k not in origins and k in routing and k[-12:] not in incoming and not kids.get(k):
+                leaves.add(k)
+                if ADDRESS.search((n["name"] or "") + (n["note"] or "")):
+                    route_only.add(k)
         elif k in owned and n["parent_id"] == roots["reference"] and n["name"] == owned[k] and not n["note"] and not n["completed"]:
             categories.add(k)
         elif not kids.get(k) and n["data"]["layoutMode"] in {"bullets", "todo", "h1", "h2", "h3"}:
@@ -123,12 +198,15 @@ def candidates(rows, roots, at, files, managed):
             leaves.discard(k)
             categories.discard(k)
             linked_topics.discard(k)
+            eligible_secondary.discard(k)
             continue
         data[k] = (name, note)
     cats = categories
-    all_ids = sorted(leaves | cats | linked_topics)
+    all_ids = sorted(leaves | cats | linked_topics | eligible_secondary)
     aliases = {key: f"n{i}" for i, key in enumerate(all_ids, 1)}
     aliases.update({key: label for label, key in roots.items()})
+    automatic = backlink_views(by, kids) if eligible_secondary else set()
+    views = mirror_locations(by) if eligible_secondary else {}
     for key in all_ids:
         n = by[key]
         path = ancestry(by, key)
@@ -143,7 +221,13 @@ def candidates(rows, roots, at, files, managed):
                        "old_completed": bool(n.get("completedAt") and n["completedAt"] <= at - 90*DAY),
                        "created_minute": n.get("createdAt", 0) // 60,
                        "calendar_entry": key in direct_days, "route_only": key in route_only,
-                       "linked_topic": key in linked_topics}
+                       "linked_topic": key in linked_topics,
+                       "secondary_subject": key in eligible_secondary}
+        if key in eligible_secondary:
+            labels[key]["primary_category"] = visible(by[parent]["name"])
+            existing = secondary_destinations(key, by, kids, automatic, views)
+            labels[key]["secondary_categories"] = [visible(by[p]["name"]) for p in existing if p in by]
+            labels[key]["secondary_slots"] = MAX_SECONDARY - len(existing)
     return by, kids, leaves, cats, direct_days, aliases, labels
 
 
@@ -181,8 +265,19 @@ def readonly_context(rows, roots, files, actionable):
     return context
 
 
-def payloads(rows, roots, at, files, managed, periods):
-    _, _, _, _, _, aliases, labels = candidates(rows, roots, at, files, managed)
+def payloads(rows, roots, at, files, managed, periods, *, hints=None):
+    hints = hints or {}
+    _, _, _, _, _, aliases, labels = candidates(rows, roots, at, files, managed, requested=hints)
+    for key, suggestions in hints.items():
+        require(key in labels and labels[key]["secondary_subject"] and isinstance(suggestions, list)
+                and 0 < len(suggestions) <= MAX_SECONDARY
+                and all(isinstance(s, str) and safe_category_label(s) for s in suggestions),
+                "Invalid requested secondary classification")
+        labels[key]["owner_category_hints"] = suggestions
+    if hints:
+        for key in labels:
+            if key not in hints:
+                labels[key]["secondary_subject"] = False
     # Keep siblings together where possible, and bound each request including notes.
     records = sorted(labels.values(), key=lambda n: (not n["category"], n["parent"], n["id"]))
     batch = []
@@ -211,7 +306,7 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
     """Apply validated model decisions to the same reversible local Draft."""
     require(0 <= at - proposal["at"] <= 900, "Codex proposal clock is stale")
     by, kids, leaves, cats, day_entries, aliases, labels = candidates(
-        rows, roots, proposal["at"], files, managed)
+        rows, roots, proposal["at"], files, managed, requested=proposal.get("requested_secondary", ()))
     require(proposal["base"] == revision(by), "Codex proposal is stale")
     lookup = {alias: key for key, alias in aliases.items()}
     periods = set(proposal["periods"])
@@ -226,6 +321,8 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
     rejected = 0
     accepted = 0
     deferred = set()
+    secondary_written = set()
+    requested_secondary = set(proposal.get("requested_secondary", ()))
 
     def bucket(d):
         key = own.get("quarantine")
@@ -251,6 +348,30 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
                 and draft.by[key] == by[key], "Protected or changed linked topic")
         require(key in loose_linked_topics(draft.by, children_of(draft.by.values()), roots, files),
                 "Linked topic structure differs")
+
+    def category_destination(d, dest, label, subjects):
+        if dest != roots["reference"]:
+            category(dest)
+            return dest
+        require(safe_category_label(label)
+                and all(text(by[k]).casefold() != label.casefold() for k in subjects),
+                "Invalid or redundant category")
+        matching = [n for n in d.by.values() if n["parent_id"] == roots["reference"]
+                    and text(n).casefold() == label.casefold()]
+        if not matching:
+            target = d.create(roots["reference"], label)
+            d.changes[-1]["detail"]["managed_category"] = True
+            return target
+        require(len(matching) == 1, "Ambiguous category")
+        n = matching[0]
+        target = n["id"]
+        existing = own.get("categories", {}).get(target)
+        created = any(c["kind"] == "create" and c["id"] == target
+                      and c["detail"].get("managed_category") for c in d.changes)
+        require(existing == n["name"] or created, "Unowned category")
+        require(origin(n) == target and not n["completed"] and not n.get("note")
+                and target not in files, "Protected category")
+        return target
 
     for op in proposal["operations"]:
         d = copy.deepcopy(draft)
@@ -303,38 +424,33 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
                 require(1 <= len(members) <= 8, "No linked topics")
                 for k in members:
                     topic(k)
-                if dst == roots["reference"]:
-                    require(LABEL.fullmatch(op["label"]) and not PRIVATE.search(op["label"])
-                            and not RISK.search(op["label"]) and not OWNER.search(op["label"])
-                            and all(text(by[k]).casefold() != op["label"].casefold() for k in members),
-                            "Invalid or redundant topic category")
-                    # Reuse a matching owner-managed category, including one created
-                    # earlier in the current transaction. Never duplicate its title.
-                    matching = [n for n in d.by.values() if n["parent_id"] == roots["reference"]
-                                and text(n).casefold() == op["label"].casefold()]
-                    if matching:
-                        require(len(matching) == 1, "Ambiguous topic category")
-                        target = matching[0]["id"]
-                        existing = own.get("categories", {}).get(target)
-                        created = any(c["kind"] == "create" and c["id"] == target
-                                      and c["detail"].get("managed_category") for c in d.changes)
-                        require(existing == matching[0]["name"] or created,
-                                "Unowned topic category")
-                        n = d.by[target]
-                        require(origin(n) == target and not n["completed"] and not n.get("note")
-                                and target not in files, "Protected topic category")
-                    else:
-                        target = d.create(roots["reference"], op["label"])
-                        d.changes[-1]["detail"]["managed_category"] = True
-                else:
-                    category(dst)
-                    target = dst
+                target = category_destination(d, dst, op["label"], members)
                 for k in members:
                     d.move(k, target)
+            elif kind == "secondary":
+                require(src in labels and labels[src]["secondary_subject"]
+                        and (src not in used or src in secondary_written)
+                        and (not requested_secondary or src in requested_secondary)
+                        and not members, "Protected secondary source")
+                # A previous secondary operation in this batch changes only the
+                # mirror index. All content and the primary location must agree.
+                original = copy.deepcopy(by[src])
+                current = copy.deepcopy(d.by[src])
+                original["data"].pop("mirror", None)
+                current["data"].pop("mirror", None)
+                require(original == current, "Secondary subject changed")
+                require(src in reference_subjects(d.by, children_of(d.by.values()), roots, files, managed),
+                        "Secondary subject is no longer eligible")
+                primary = by[src]["parent_id"]
+                require(dst != primary and (dst != roots["reference"] or
+                        op["label"].casefold() != text(by[primary]).casefold()),
+                        "Primary category cannot be a secondary view")
+                target = category_destination(d, dst, op["label"], [src])
+                require(target != primary and target not in secondary_destinations(
+                    src, d.by, children_of(d.by.values())), "Duplicate secondary view")
+                d.mirror(src, target)
             elif kind == "group":
-                require(4 <= len(members) <= 8 and LABEL.fullmatch(op["label"])
-                        and not PRIVATE.search(op["label"]) and not RISK.search(op["label"])
-                        and not OWNER.search(op["label"]), "Invalid category")
+                require(4 <= len(members) <= 8 and safe_category_label(op["label"]), "Invalid category")
                 for k in members:
                     leaf(k)
                     require(by[k]["parent_id"] == roots["reference"] and not by[k]["completed"],
@@ -377,6 +493,8 @@ def consolidate(rows, roots, at, files, managed, daily, proposal, *, limit=10):
         used.update(c["id"] for c in added)
         if kind in {"duplicate", "link"}:
             used.add(dst)
+        if kind == "secondary":
+            secondary_written.add(src)
         draft = d
         reasons["codex_" + kind] += 1
         accepted += 1

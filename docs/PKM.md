@@ -161,3 +161,20 @@ forward-link target and child. Genuine content or attachment-bearing
 branches remain protected. Reuse an existing managed category with a
 matching title. A moved topic leaves the loose Notes root and is no longer
 eligible for repeated relocation under this rule.
+
+### Secondary semantic categories
+
+During the monthly review, Codex may suggest up to two independently useful
+secondary categories for a canonical reference subject. A secondary placement
+is a native mirror, leaving the primary node, existing links and children
+untouched. Existing mirror locations are counted, the primary category cannot
+be mirrored onto itself, and a matching owner-managed category is reused.
+The planner limits this to canonical reference leaves or linked topic branches
+with verified backlink-only descendants; arbitrary content subtrees and
+attachments are not mirrored by this rule. Generic security category names
+such as password management are allowed as category labels without allowing
+credential-bearing input. Optional owner-requested category hints are kept
+in a private one-time force marker and only their opaque subject identifier
+and safe labels enter Codex's prompt. An immediate request bypasses the quiet
+interval solely for that subject's secondary placement. Actual revision checks,
+write journal, rollback and the existing timer continue to apply.

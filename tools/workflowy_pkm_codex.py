@@ -59,7 +59,17 @@ IDs, target=reference and label for a concise broad category, or target=an
 existing category ID with an empty label. Reuse an existing appropriate category.
 One linked topic can justify its parent category where needed; avoid a redundant
 label identical to the topic and avoid needless extra levels. Topics with
-different subjects may use different categories. Never remove real content.
+different subjects may use different categories.
+secondary means a canonical reference subject has an independently useful
+additional classification. Preserve its primary location and put a live
+mirror in a complementary category. Use source=subject ID, target=existing
+category ID with empty label, or target=reference and a new broad category
+label. Keep items empty. Respect secondary_slots and existing
+secondary_categories. Avoid synonyms of the primary category and avoid
+unnecessary classification. Owner_category_hints are explicit classification
+preferences for this run; prioritize applicable hints. The subject may be a
+well-known software product with multiple genuinely distinct uses or platforms.
+Never remove real content.
 No more than ten operations total. For unused fields
 use empty strings or an empty array. All proposals undergo strict local verification.
 The readonly_context list gives structural and sanitized title context for
@@ -68,11 +78,11 @@ those items and do not invent IDs. Review the following JSON, including periods:
 """
 
 
-def advise(rows, roots, now, files, managed, periods, dest):
+def advise(rows, roots, now, files, managed, periods, dest, *, hints=None):
     folder = private_directory(dest)
     schema = folder / "schema.json"
     save(schema, encode(SCHEMA))
-    requests, _ = payloads(rows, roots, now, files, managed, periods)
+    requests, _ = payloads(rows, roots, now, files, managed, periods, hints=hints)
     operations = []
     calls = []
     for i, payload in enumerate(requests):
@@ -123,6 +133,7 @@ def advise(rows, roots, now, files, managed, periods, dest):
         save(folder / f"call-{i:03d}.json", encode(calls[-1]))
     proposal = {"base": revision(index(rows)), "at": now, "periods": sorted(periods),
                 "operations": operations[:10], "calls": len(calls),
-                "context_items": sum(c["context"] for c in calls)}
+                "context_items": sum(c["context"] for c in calls),
+                "requested_secondary": sorted(hints or {})}
     save(folder / "proposal.json", encode(proposal))
     return folder / "proposal.json"
