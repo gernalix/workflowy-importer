@@ -298,5 +298,19 @@ material can still be matched against previously reviewed items. An unchanged
 outline with no due transition or explicit focus bypasses the remote advisor.
 The installed timer, writer and recovery rules are unchanged.
 
-Next action: verify installed selection against the paired current state.
-Reuse only the independently verified focused decision from the prior review.
+Fedora 45 source `54fc43543492934ef27106abd278a458d506b237` integrated
+locally and pushed to main. `mv-workflow check --mapped --base origin/main
+--expect-head <SHA>` ran lint and all 150 tests, exit 0, PASS_LOCAL.
+Offline tests exercised repeated periods without model launches, changes,
+comparisons, time thresholds, failed calls, deferral and post-write reuse.
+
+The prior focused no-change decision was matched to its private receipt,
+paired backup and current authenticated subject. Only this confirmed decision
+was carried into the live ledger. After the quiet interval the installed
+selector included the subject for monthly review without that entry. With
+the entry the same snapshot omitted the subject from weekly, monthly and
+combined requests, including read-only context. This was an input check
+without another model call or live write. The ordinary sync and post-sync
+exited zero with no period due. No future timer event was simulated as live.
+
+Next action: regular incremental reviews on the existing timer.
