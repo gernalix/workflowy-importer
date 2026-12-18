@@ -29,6 +29,8 @@ from tokenizers.models import WordLevel
 assert sys.prefix == sys.base_prefix
 assert "CPUExecutionProvider" in onnxruntime.get_available_providers()
 tokenizer = Tokenizer(WordLevel({"[UNK]": 0, "sample": 1}, unk_token="[UNK]"))
+if hasattr(tokenizer, "compile"):
+    tokenizer = tokenizer.compile()
 assert tokenizer.encode("sample").ids == [1]
 print(json.dumps({name: version(name) for name in ("numpy", "onnxruntime", "tokenizers")}))
 '

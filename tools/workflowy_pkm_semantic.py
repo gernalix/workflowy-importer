@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from workflowy_importer.pkm_backup import digest, encode, index, private_directory, require, save
-from workflowy_semantic_discover import display, embed
+from workflowy_semantic_discover import display, embed, load_tokenizer
 
 # Retrieval probes, not a taxonomy or a license to edit notes.
 PROBES = {
@@ -77,7 +77,12 @@ def documents(rows, extracts):
 
 
 def model_id(model: Path):
+    from importlib.metadata import version
+
     h = hashlib.sha256(b"workflowy-pkm-window-v1")
+    tokenizer_version = version("tokenizers")
+    if not tokenizer_version.startswith("0."):
+        h.update(b"\0tokenizers\0" + tokenizer_version.encode())
     for f in ("tokenizer.json", "model_quantized.onnx"):
         with (model / f).open("rb") as stream:
             h.update(hashlib.file_digest(stream, "sha256").digest())
@@ -116,7 +121,6 @@ def normalized(v):
 
 def analyze(source: Path, cache: Path, report: Path, model: Path, extracts, threads):
     import numpy as np
-    from tokenizers import Tokenizer
     start = time.monotonic()
     rows = json.loads(source.read_text())["nodes"]
     by = index(rows)
@@ -124,9 +128,7 @@ def analyze(source: Path, cache: Path, report: Path, model: Path, extracts, thre
     folder = private_directory(report)
     private_directory(cache.parent)
     require(not cache.is_symlink(), "Invalid vector cache")
-    tokenizer = Tokenizer.from_file(str(model / "tokenizer.json"))
-    tokenizer.no_truncation()
-    tokenizer.no_padding()
+    tokenizer = load_tokenizer(model, bounded=False)
     parts = {k: list(windows(text, tokenizer)) for k, text in documents(rows, extracts)}
     probes = {label: "query: " + query for label, query in PROBES.items()}
     texts = list(dict.fromkeys([*probes.values(), *(piece for seq in parts.values() for piece in seq)]))

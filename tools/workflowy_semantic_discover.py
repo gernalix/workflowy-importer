@@ -111,14 +111,30 @@ def prepare(nodes: list[dict]) -> tuple[list[dict], list[str]]:
     return documents, texts
 
 
-def embed(texts: list[str], model_dir: Path, batch_size: int, threads: int) -> np.ndarray:
-    import numpy as np
-    import onnxruntime as ort
+def load_tokenizer(model_dir: Path, *, bounded: bool):
+    """Use identical padding and truncation with the old and compiled APIs."""
     from tokenizers import Tokenizer
 
     tokenizer = Tokenizer.from_file(str(model_dir / "tokenizer.json"))
-    tokenizer.enable_truncation(max_length=96)
-    tokenizer.enable_padding(pad_id=1, pad_token="<pad>")
+    if hasattr(tokenizer, "enable_truncation"):
+        if bounded:
+            tokenizer.enable_truncation(max_length=96)
+            tokenizer.enable_padding(pad_id=1, pad_token="<pad>")
+        else:
+            tokenizer.no_truncation()
+            tokenizer.no_padding()
+        return tokenizer
+    from tokenizers import Padding, Truncation
+
+    tokenizer.truncation = Truncation(max_length=96) if bounded else None
+    tokenizer.padding = Padding(pad_id=1, pad_token="<pad>") if bounded else None
+    return tokenizer.compile()
+
+
+def embed(texts: list[str], model_dir: Path, batch_size: int, threads: int) -> np.ndarray:
+    import numpy as np
+    import onnxruntime as ort
+    tokenizer = load_tokenizer(model_dir, bounded=True)
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
