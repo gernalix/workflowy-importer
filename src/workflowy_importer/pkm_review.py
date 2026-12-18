@@ -34,7 +34,7 @@ EXPLICIT_REFERENCE = re.compile(
     r"(?:guida|procedura|istruzioni|risorsa|decisione)\s*[:–-]|ho deciso di |how to )", re.I)
 REFERENCE = re.compile(r"^(?:come (?:fare|si |configurare|usare|ripristinare)|procedura\b|guida\b|"
                        r"ho (?:scelto|deciso) |decisione\b|how to |istruzioni\b|risorsa\b)", re.I)
-OWNER = re.compile(r"\b(?:personalhub|github|gitlab|git|megavault)\b", re.I)
+OWNER = re.compile(r"\b(?:personalhub|github|gitlab|git|megavault|conversation-register)\b", re.I)
 RISK = re.compile(r"(?:\b(?:password|token|segreto|credenzial\w*|otp|api[_ -]?key)\b|"
                   r"\bRUN:|https?://\S+[?&]\S+=|[\w.-]+@[\w.-]+\.\w+|<mention\b)", re.I)
 PROTECTED_LAYOUTS = {"code-block", "board", "divider", "quote-block"}

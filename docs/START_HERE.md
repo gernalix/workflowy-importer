@@ -5,6 +5,7 @@ the task; the Fedora client and the Oracle projection are separate writers.
 
 | Need | Read |
 | --- | --- |
+| Register private ChatGPT / Codex conversation links | [Conversation register](CONVERSATION_REGISTER.md) |
 | Verify a periodic semantic dry-run or its private recovery copy | [Fedora semantic review](PKM.md) and [current state](PKM_STATE.md) |
 | Restore the outline from the native backup | [Backup and restore](ORACLE_PROJECTION.md#backup-and-restore) |
 | Prove restore fidelity for mirror order, links or attachments | [Restore acceptance](RESTORE_ACCEPTANCE.md) |
