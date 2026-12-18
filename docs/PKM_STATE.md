@@ -74,10 +74,31 @@ projection, bridge, cache, schedulers and other consumers retain their owners.
   requests one local export if stale. Accept either dated layout without
   changing the live outline.
 
+### End-to-end evidence
+
+Fedora 45, source `2ba7cb42b73829c903fbb2c0b084c32e4c8b0633`.
+`mv-workflow check --mapped --base origin/main --expect-head <SHA>` ran
+test_full and lint, both exit 0, PASS_LOCAL. The working commands and
+limitations are in [PKM.md](PKM.md).
+
+The existing user timer triggered its real cache sync. A temporary drop-in
+ran the two commands in the example with one-use guards. The host preflight
+obtained a fresh local Desktop pair. The network-isolated consumer checked
+the committed SQLite snapshot, wrote a paired recovery generation and
+processed daily, weekly and monthly work due together on the first pass.
+The sync and both commands exited 0 in the same service invocation.
+The live outline needed no changes. The test hook was removed and the
+original service contract, active timer and capture health were checked.
+
+The local E5 model supplied intent scores. An audit compared its routing
+decisions on archived real text with the same rules using a neutral signal.
+Re-encoding every differing input reproduced those model-dependent routes.
+These checks measure influence and repeatability. They do not measure
+classification accuracy or long-term reliability. Counts, model inputs,
+receipts, journals and backup digests stay in private storage.
+
 ## Next action
 
-Verify the corrected dry-run hook on the existing Fedora cache sync.
-Measure which classifications depend on the local model
-using an authenticated historical snapshot. Remove the runtime test hook,
-then document evidence and integrate on Fedora. Do not repeat the cutover
-or activate periodic maintenance permanently.
+Hold at verified dry-run. Permanent activation requires separate owner
+approval. No production maintenance writer or repeating review is installed.
+Do not repeat the cutover.
