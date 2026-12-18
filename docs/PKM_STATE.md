@@ -230,5 +230,17 @@ prevention, owner requests, reuse and rollback. A real isolated API fixture
 with a topic, two mirrors and a shared child proved text changes both from
 a mirror and from the original propagate to all three locations. All
 temporary nodes were removed and the preexisting outline was verified.
-Next, integrate and run the actual one-time review, then verify the
-canonical subject and the two secondary mirror positions.
+Fedora 45 source `8693a482db607fe1bd616235b31eb917db141e2b`
+passed mapped lint and full tests (141 tests), exit 0. The installed real
+review accepted both secondary proposals and acknowledged four writes:
+two new managed categories and two mirror roots. Independent authenticated
+cloud readback confirmed the unchanged primary, the same origin ID and
+content in each secondary view, and the same shared child IDs. The cap
+prevented further secondary proposals. The next sync read the complete
+updated outline, returned not_due with zero writes, and the native Desktop
+backup agreed with the cache. An isolated restore of that post-change
+package verified all mirror relationships. The existing timer and capture
+bridge are active.
+
+Next action: regular monthly secondary classification through the
+installed hybrid maintenance, within the two-view limit.
