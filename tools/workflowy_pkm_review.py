@@ -16,6 +16,7 @@ from workflowy_importer.pkm_backup import (
 )
 from workflowy_importer.pkm_recovery import origin, paired_backup, reconcile
 from workflowy_importer.pkm_review import changes, signature, suggest, text, validate_roots
+from workflowy_importer.pkm_hybrid import consolidate
 from workflowy_importer.pkm_sandbox import exclusive, rehearse, revision, validate
 from workflowy_pkm_semantic import analyze
 
@@ -39,7 +40,7 @@ def latest_desktop_pair(root: Path) -> Path:
     return candidates[0][1]
 
 
-async def prepare_desktop(cache, root, state, roots, zone):
+async def prepare_desktop(cache, root, state, roots, zone, *, force=False):
     """Host preflight only. Request a local Desktop export if a due sync outpaced it."""
     from workflowy_importer.mcp_client import connect_native, handles, short_id
     from workflowy_importer.pkm_backup import RecoveryError
@@ -57,7 +58,7 @@ async def prepare_desktop(cache, root, state, roots, zone):
         previous = json.loads(cursor.read_bytes()) if cursor.is_file() else {}
         require(not previous or previous["roots"] == digest(encode([roots, zone])),
                 "Unexpected account")
-        if not changes(rows, previous, now, zone)[0]:
+        if not force and not changes(rows, previous, now, zone)[0]:
             return "not_due"
         require(root == root.resolve() == Path.home() / "Downloads/Workflowy Backup"
                 and root.stat().st_uid == os.getuid(), "Unexpected Desktop root")
@@ -183,7 +184,7 @@ def checkpoint(path, data):
 
 
 def run(read, roots, state, model, now, zone, *, native=None, managed=None, desktop=None,
-        evidence=None, limit=50):
+        evidence=None, limit=50, hybrid=False, codex=None, force=False):
     """Rehearse in private state, rechecking the input just before committing the cursor."""
     start = time.monotonic()
     with exclusive(state) as state:
@@ -211,6 +212,9 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None, desk
                 require(digest((folder / "backup/manifest.json").read_bytes())
                         == previous["backup_sha256"], "Previous backup manifest changed")
         due, touched, removed, new = changes(rows, previous, now, zone)
+        if force:
+            due = {'day', 'week', 'month'}
+            touched = set(by)
         require(not (desktop and native is not None), "Conflicting Desktop sources")
         require(not evidence or desktop, "Attachment evidence needs a full pair")
         if not due or (native is None and not desktop and "day" not in due):
@@ -245,18 +249,29 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None, desk
             metadata = "paired"
         save(folder / "export.json", encode({"nodes": rows}))
         unchanged = previous.get("revision") == revision(by)
-        needs_semantics = not unchanged or "week" in due or "month" in due or bool(touched)
+        needs_semantics = (not hybrid or "day" in due) and (
+            not unchanged or (not hybrid and bool(due & {"week", "month"})) or bool(touched)
+        )
         if needs_semantics:
             stats = analyze(folder / "export.json", state / "vectors.sqlite3", folder, model, {}, 3)
-            topics, pairs = classify(rows, folder / "vectors.npz", "week" in due)
+            topics, pairs = classify(rows, folder / "vectors.npz", not hybrid and "week" in due)
             save(folder / "signals.json", encode({"topics": topics, "pairs": pairs}))
             computed = stats["computed"]
         else:
             topics, pairs, computed = {}, [], 0
         # The API omits attachment metadata. An unpaired snapshot must not propose destructive work.
         effective = due if metadata == "paired" else due - {"week", "month"}
-        plan = suggest(rows, roots, now, effective, touched, topics, pairs,
-                       files=files, managed=managed, limit=limit)
+        codex_due = effective & {"week", "month"}
+        if hybrid:
+            effective = effective - codex_due
+            if codex is not None:
+                require(set(codex["periods"]) == codex_due, "Codex period mismatch")
+                effective |= codex_due
+        plan = suggest(rows, roots, now, effective & {"day"} if hybrid else effective,
+                       touched, topics, pairs, files=files, managed=managed, limit=limit)
+        if hybrid and codex is not None:
+            save(folder / "codex-proposal.json", encode(codex))
+            plan = consolidate(rows, roots, now, files, managed or {}, plan, codex, limit=limit)
         if "day" not in effective:
             # A second pass on the same day must not consume unreviewed daily changes.
             plan["deferred"] = sorted(set(plan["deferred"]) | touched)
@@ -273,6 +288,12 @@ def run(read, roots, state, model, now, zone, *, native=None, managed=None, desk
                   "candidate_pairs": len(pairs), "changes": receipt["steps"],
                   "reasons": plan["reasons"], "rollback": receipt["rollback"],
                   "elapsed_s": round(time.monotonic() - start, 3)}
+        if hybrid:
+            result["codex"] = plan.get("codex", {"periods": [], "calls": 0, "accepted": 0,
+                                                "rejected": 0})
+            result["awaiting_codex"] = sorted(codex_due - effective)
+            if codex is not None:
+                result["codex_proposal_sha256"] = digest(encode(codex))
         proof = dict(result, backup_sha256=backup, journal_sha256=digest(encode(plan)),
                      previous=previous.get("receipt"))
         save(folder / "receipt.json", encode(proof))
@@ -298,6 +319,9 @@ def main():
     ap.add_argument("--evidence", type=Path, help="Verified recovery package for attachment bytes")
     ap.add_argument("--sha256", help="Previously recorded SHA-256 for the evidence manifest")
     ap.add_argument("--limit", type=int, default=50)
+    ap.add_argument("--hybrid", action="store_true")
+    ap.add_argument("--codex-plan", type=Path)
+    ap.add_argument("--force", action="store_true")
     ap.add_argument("--managed", type=Path, help="Private acknowledged ownership ledger")
     ap.add_argument("--bindings", type=Path, required=True)
     ap.add_argument("--state", type=Path, required=True)
@@ -320,7 +344,7 @@ def main():
         require(args.cache and args.desktop_root and not args.at,
                 "Desktop preparation requires a real sync")
         status = asyncio.run(prepare_desktop(args.cache, args.desktop_root, args.state,
-                                             bindings, args.zone))
+                                             bindings, args.zone, force=args.force))
         print(json.dumps({"desktop": status, "live_writes": 0}))
         return
     require(args.model, "Review requires a local model")
@@ -331,7 +355,8 @@ def main():
     print(json.dumps(run(read, bindings, private_directory(args.state), args.model, now,
                          args.zone, native=native, desktop=pair, evidence=evidence,
                          managed=json.loads(args.managed.read_bytes()) if args.managed else None,
-                         limit=args.limit)))
+                         limit=args.limit, hybrid=args.hybrid, force=args.force,
+                         codex=json.loads(args.codex_plan.read_bytes()) if args.codex_plan else None)))
 
 
 if __name__ == "__main__":

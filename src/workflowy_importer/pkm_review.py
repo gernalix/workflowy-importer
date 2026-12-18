@@ -113,7 +113,7 @@ def ownership(rows, plan, previous=None):
     for c in plan["changes"]:
         k, n = c["id"], c["after"]
         if c["kind"] == "create":
-            if n["name"] in TOPICS.values():
+            if n["name"] in TOPICS.values() or c["detail"].get("managed_category"):
                 state["categories"][k] = n["name"]
             if n["name"] == "Quarantena":
                 state["quarantine"] = k

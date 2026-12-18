@@ -20,6 +20,7 @@ from workflowy_importer.pkm_review import changes, ownership
 from workflowy_importer.pkm_sandbox import exclusive, transition
 from workflowy_importer.mcp_client import connect_native
 from workflowy_pkm_review import cache_input, checkpoint, prepare_desktop, latest_desktop_pair
+from workflowy_pkm_codex import advise
 
 
 def read(path):
@@ -80,20 +81,49 @@ def cycle(args):
             pending.unlink()
         prior = read(cursor) if cursor.exists() else {}
         rows = cache_input(args.cache, int(time.time()))
-        if not changes(rows, prior, int(time.time()), args.zone)[0]:
+        now = int(time.time())
+        force_file = state / "force-review.json"
+        force = force_file.is_file()
+        require(not force_file.is_symlink(), "Invalid force marker")
+        due = changes(rows, prior, now, args.zone)[0]
+        if force:
+            due = {"day", "week", "month"}
+        if not due:
             return {"status": "not_due", "live_writes": 0}
         roots = read(args.bindings)
-        asyncio.run(prepare_desktop(args.cache, args.desktop_root, review, roots, args.zone))
+        asyncio.run(prepare_desktop(args.cache, args.desktop_root, review, roots, args.zone, force=force))
         pair = latest_desktop_pair(args.desktop_root)
         evidence = asyncio.run(file_evidence(rows, pair, state))
         ledger = state / "managed.json"
         managed = read(ledger) if ledger.exists() else {}
+        codex_plan = None
+        codex_due = due & {"week", "month"}
+        if args.hybrid and codex_due:
+            native = read_native(pair)
+            files = {r["id"] for r in attachment_rows(native)}
+            # Use only the paired snapshot, filtered content and pseudonymous handles.
+            try:
+                from workflowy_importer.pkm_recovery import reconcile
+                reconcile(native, rows, [n for n in rows if n["parent_id"] is None],
+                          (pair / "backup.opml").read_bytes())
+                attempt = Path(tempfile.mkdtemp(prefix="codex-", dir=state))
+                codex_plan = advise(rows, roots, now, files, managed, codex_due, attempt)
+            except Exception:
+                if "day" not in due or force:
+                    raise
+                # Preserve the weekly and monthly clocks, but complete local daily work.
         # The pending marker covers crashes anywhere from planning through cursor publication.
         save(pending, encode({"prior": prior, "at": int(time.time())}))
         command = [str(Path(__file__).with_name("workflowy-semantic")), "--review",
                    "--cache", str(args.cache), "--desktop-root", str(args.desktop_root),
                    "--bindings", str(args.bindings), "--state", str(review),
                    "--model", str(args.model), "--zone", args.zone, "--limit", "10"]
+        if args.hybrid:
+            command += ["--hybrid"]
+        if force:
+            command += ["--force"]
+        if codex_plan:
+            command += ["--codex-plan", str(codex_plan)]
         if ledger.exists():
             command += ["--managed", str(ledger)]
         if evidence:
@@ -140,8 +170,13 @@ def cycle(args):
         save(folder / "live-receipt.json", encode({"status": "applied", "writes": result["writes"],
                                                   "receipt": new["receipt"]}))
         pending.unlink()
-        return {"status": "applied", "live_writes": result["writes"],
-                "due": report["effective"], "new_windows": report["new_windows"]}
+        if force:
+            force_file.unlink()
+        outcome = {"status": "applied", "live_writes": result["writes"],
+                   "due": report["effective"], "new_windows": report["new_windows"]}
+        if args.hybrid:
+            outcome.update(codex=report["codex"], awaiting_codex=report["awaiting_codex"])
+        return outcome
 
 
 def main():
@@ -155,6 +190,7 @@ def main():
     parser.add_argument("--zone", default="Europe/Copenhagen")
     parser.add_argument("--evidence", type=Path)
     parser.add_argument("--sha256")
+    parser.add_argument("--hybrid", action="store_true")
     parser.add_argument("--rollback", type=Path)
     args = parser.parse_args()
     if args.rollback:

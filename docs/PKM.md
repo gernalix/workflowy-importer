@@ -96,3 +96,36 @@ acknowledged state, `tools/workflowy_pkm_live.py --rollback PRIVATE_JOURNAL`
 can replay inverses. Stop the review hook before an operator rollback and
 reconcile ownership and cursor before resuming. An unresolved intent without
 readback requires inspection. Retain all evidence. See [current state](PKM_STATE.md).
+
+## Hybrid weekly and monthly review
+
+The installed post-sync command uses `--hybrid`. Daily routing still runs
+through the local E5 encoder. The weekly and monthly decisions come from
+the installed, noninteractive, authenticated Codex CLI. A single invocation
+can cover both due periods. The model sees only the projected current active
+outline with opaque identifiers. Attachments, known sensitive or credential
+patterns, external-system material, recently modified rows, nested calendar
+conversations and long rows are excluded from remote review. Remaining
+eligible note text is processed by the authenticated ChatGPT/Codex service.
+It is never placed in Git.
+
+The CLI receives a JSON schema, runs with the read-only sandbox, shell and
+hooks disabled, no user-configured MCPs and no subagents. The ephemeral turn
+returns candidate operations, not a workflow mutation. The host checks
+successful completion and the absence of tool calls. The local planner
+rejects stale input, invented targets, unsafe sources, quantities that differ,
+unowned categories and operations outside the requested period. Weekly
+duplicates are moved to quarantine, relations are appended as links, long
+closed work can be archived and suitable dated entries can acquire mirrors.
+Monthly decisions may create a coherent category, merge owned categories
+with all children accounted for, or quarantine an empty old owned category.
+The existing reversible writer handles all accepted operations.
+
+If Codex is unavailable, daily routing can still run and the weekly/monthly
+clocks remain due. A later sync retries Codex. The one-time owner-requested
+`force-review.json` marker in the private live state requests all three
+periods and is consumed only after a successful applied receipt. No new
+scheduler or service is required. The exact model output and per-call
+receipt stay in private state outside Git. Large requests are split into
+bounded chunks, so cross-chunk relationships may be missed. The model
+does not receive content excluded by the local privacy and context guards.

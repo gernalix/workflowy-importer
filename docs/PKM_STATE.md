@@ -135,3 +135,16 @@ receipts and resolve a blocked transaction before continuing if needed.
 Quarantined existing nodes remain recoverable until explicit deletion
 confirmation. The remote API cannot provide a global atomic lock or restore
 server-generated modification timestamps.
+
+## Hybrid review checkpoint
+
+The owner approved local daily routing and Codex for weekly and monthly
+semantic decisions, using the existing timer. Fedora Codex CLI completed
+a noninteractive synthetic semantic probe with structured output and no
+tool calls. The hybrid advisor emits constrained proposals for the existing
+local rehearsal and live writer. The previous backup and ownership state
+remain intact. The weekly synthetic exercise returned candidate operations
+which were filtered and reversibly rehearsed. A separate monthly-only
+Codex turn proposed a coherent category and the isolated forward/reverse
+readback agreed. Next, deploy through the existing timer's service and
+verify the immediate owner-requested comprehensive review.

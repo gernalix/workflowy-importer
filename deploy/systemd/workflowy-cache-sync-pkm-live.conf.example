@@ -2,4 +2,4 @@
 # The existing sync timer is the only trigger. Inspect the maintenance receipt
 # independently of cache sync; failures must leave capture and sync available.
 [Service]
-ExecStartPost=-/usr/bin/env PYTHONPATH=@WORKTREE@/src /usr/bin/python3 -B @WORKTREE@/tools/workflowy_pkm_live.py --cache %h/.local/share/workflowy-bridge/cache.sqlite3 --bindings @BINDINGS@ --state @STATE@ --model %h/.cache/workflowy-semantic-model/multilingual-e5-small --zone @ZONE@ --desktop-root "%h/Downloads/Workflowy Backup"
+ExecStartPost=-/usr/bin/env PYTHONPATH=@WORKTREE@/src /usr/bin/python3 -B @WORKTREE@/tools/workflowy_pkm_live.py --hybrid --cache %h/.local/share/workflowy-bridge/cache.sqlite3 --bindings @BINDINGS@ --state @STATE@ --model %h/.cache/workflowy-semantic-model/multilingual-e5-small --zone @ZONE@ --desktop-root "%h/Downloads/Workflowy Backup"
