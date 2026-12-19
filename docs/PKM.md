@@ -60,6 +60,22 @@ tools/workflowy-semantic --review --cache "$CACHE" --desktop-root "$DESKTOP_ROOT
 Inspect `last.json`, the named generation's `receipt.json` and
 `trial/journal.json` privately. A result of `not_due` means no new review.
 A missing receipt, a blocked run or a nonzero command exit is not success.
+The installed hybrid post-sync command may return `blocked` with
+`NativeUnavailable` while the main sync succeeds. If the next attempt needs
+the native app, the scheduled command can return `blocked` with
+`DesktopClosed` before reading the dedicated 1Password link. This requires
+a previous unavailable connection in the last two hours, no WorkFlowy
+singleton marker and no matching process for the user. The private
+`desktop-unavailable.json` hint in the live state holds only the time of
+the last failed connection. Skipped attempts never extend the wait.
+
+Opening WorkFlowy Desktop and enabling Local MCP allows the next scheduled
+review to try the normal connection. An uncertain app check, an expired
+hint, an explicit forced review or a manual invocation also uses the normal
+path. A successful connection clears the hint. Credential errors and
+failures during an operation never start a pause. The review still checks
+the local backup first and never marks a blocked period complete.
+
 The recovery command verifies a package against the previously recorded
 manifest digest and restores to a fresh, empty **local** destination.
 

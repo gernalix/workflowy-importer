@@ -3,23 +3,26 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from functools import partial
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import time
 
 from workflowy_importer.api import WorkflowyClient
 from workflowy_importer.credentials import load_api_key
-from workflowy_importer.pkm_backup import (attachment_rows, digest, encode, index, private_directory,
+from workflowy_importer.pkm_backup import (RecoveryError, attachment_rows, digest, encode, index, private_directory,
                                            pull_attachments, read_native, require, save)
 from workflowy_importer.pkm_live import apply, rollback
 from workflowy_importer.pkm_hybrid import remember_reviews
 from workflowy_importer.pkm_recovery import paired_backup, verify
 from workflowy_importer.pkm_review import changes, ownership
 from workflowy_importer.pkm_sandbox import exclusive, transition
-from workflowy_importer.mcp_client import connect_native
+from workflowy_importer.mcp_client import NativeUnavailable, connect_native
 from workflowy_pkm_review import cache_input, checkpoint, prepare_desktop, latest_desktop_pair
 from workflowy_pkm_codex import advise
 
@@ -48,12 +51,87 @@ def managed_after(rows, plan, result, managed):
     return ledger
 
 
-async def file_evidence(rows, pair, state):
+class DesktopClosed(RuntimeError):
+    """Keep the review due. Do not select another transport or read a credential."""
+
+
+def desktop_absent():
+    """A missing marker alone cannot prove that the local app is closed."""
+    profile = Path.home() / ".config/WorkFlowy"
+    try:
+        if (profile.resolve() != profile or not profile.is_dir()
+                or profile.stat().st_uid != os.getuid()):
+            return False
+        for name in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+            try:
+                (profile / name).lstat()
+            except FileNotFoundError:
+                continue
+            return False
+        # Match only this user's process names. Never examine command lines.
+        check = subprocess.run(
+            ["/usr/bin/pgrep", "-i", "-u", str(os.getuid()), "^workflowy"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env={"LC_ALL": "C"}, timeout=2, check=False,
+        )
+        return check.returncode == 1
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return False
+
+
+def last_refusal(marker):
+    """Zero for no previous failure, None when the hint must be left alone."""
+    try:
+        info = marker.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or info.st_mode & 0o077 or info.st_size > 64):
+            return None
+        value = read(marker)
+        if (isinstance(value, dict) and set(value) == {"at"}
+                and type(value["at"]) is int and value["at"] > 0):
+            return value["at"]
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+@asynccontextmanager
+async def review_desktop(state):
+    """Only delay repeat scheduled lookups after an unavailable native connection."""
+    marker = state / "desktop-unavailable.json"
+    previous = last_refusal(marker)
+    if previous and 0 <= time.time() - previous < 7200 and desktop_absent():
+        raise DesktopClosed
+    async with AsyncExitStack() as stack:
+        try:
+            client = await stack.enter_async_context(connect_native())
+        except NativeUnavailable:
+            if previous is not None:
+                with suppress(OSError, RecoveryError):
+                    checkpoint(marker, {"at": int(time.time())})
+            raise
+        if previous:
+            with suppress(OSError):
+                marker.unlink()
+        # A failure during an operation cannot be classified as an absent app.
+        yield client
+
+
+def desktop_connector(state, *, hybrid, force):
+    if (hybrid and not force and os.environ.get("INVOCATION_ID")
+            and os.environ.get("SYSTEMD_EXEC_PID") == str(os.getpid())):
+        return partial(review_desktop, state)
+    return connect_native
+
+
+async def file_evidence(rows, pair, state, *, connector=connect_native):
     native = read_native(pair)
     if not attachment_rows(native):
         return None
-    stage = Path(tempfile.mkdtemp(prefix="attachments-", dir=state))
-    async with connect_native() as client:
+    async with connector() as client:
+        stage = Path(tempfile.mkdtemp(prefix="attachments-", dir=state))
         records = await pull_attachments(client, native, rows, stage / "pulled",
                                          Path.home() / ".config/WorkFlowy/attachments")
     package = stage / "verified"
@@ -97,9 +175,11 @@ def cycle(args):
         if not due:
             return {"status": "not_due", "live_writes": 0}
         roots = read(args.bindings)
-        asyncio.run(prepare_desktop(args.cache, args.desktop_root, review, roots, args.zone, force=force))
+        connector = desktop_connector(state, hybrid=args.hybrid, force=force)
+        asyncio.run(prepare_desktop(args.cache, args.desktop_root, review, roots, args.zone,
+                                    force=force, connector=connector))
         pair = latest_desktop_pair(args.desktop_root)
-        evidence = asyncio.run(file_evidence(rows, pair, state))
+        evidence = asyncio.run(file_evidence(rows, pair, state, connector=connector))
         ledger = state / "managed.json"
         managed = read(ledger) if ledger.exists() else {}
         codex_plan = None

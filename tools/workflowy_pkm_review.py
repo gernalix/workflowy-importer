@@ -40,7 +40,7 @@ def latest_desktop_pair(root: Path) -> Path:
     return candidates[0][1]
 
 
-async def prepare_desktop(cache, root, state, roots, zone, *, force=False):
+async def prepare_desktop(cache, root, state, roots, zone, *, force=False, connector=None):
     """Host preflight only. Request a local Desktop export if a due sync outpaced it."""
     from workflowy_importer.mcp_client import connect_native, handles, short_id
     from workflowy_importer.pkm_backup import RecoveryError
@@ -67,7 +67,7 @@ async def prepare_desktop(cache, root, state, roots, zone, *, force=False):
             return "already_paired"
         except RecoveryError:
             pass
-        async with connect_native() as client:
+        async with (connector or connect_native)() as client:
             status = await client._call("local_backup_status", {})
             require(status["on"] and not status["in_progress"] and not status["problems"]
                     and not status["refuses_to_continue"]
