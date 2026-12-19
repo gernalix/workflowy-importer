@@ -36,7 +36,7 @@ def run_native(args, api_factory) -> int:
             return 0
         if args.command == "mcp-configure":
             from .mcp_config import configure_from_clipboard
-            _emit(await configure_from_clipboard())
+            _emit(await configure_from_clipboard(prepared_create=args.prepared_create))
             return 0
         if args.command == "rename-nodes":
             plan = load_plan(args.plan)

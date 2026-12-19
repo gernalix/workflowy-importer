@@ -14,10 +14,10 @@ Use one canonical runtime for client automation: the ThinkPad/Fedora workstation
 
 ## Safety defaults
 
-- API credentials: configure `FEDORA_WORKFLOWY_ENV` through the appropriate Bitwarden Secrets Manager runtime. Configured automatic mode uses the vault exclusively and fails closed; see README.md for the actual resolver order.
-- Existing native Secret Service, systemd credentials, ephemeral environment and protected-file providers are compatibility paths only when no vault reference is configured; they are not fallback after a vault failure. New operational setup uses Bitwarden from the start.
+- API credentials: configure `FEDORA_WORKFLOWY_ENV` through the appropriate 1Password runtime. Configured automatic mode uses the vault exclusively and fails closed; see README.md for the actual resolver order.
+- Existing native Secret Service, systemd credentials, ephemeral environment and protected-file providers are compatibility paths only when no vault reference is configured; they are not fallback after a vault failure. New operational setup uses 1Password from the start.
 - The localhost capture server binds only to loopback. Captures require a dedicated
-  Bitwarden pairing key, an authenticated single-use challenge and an encrypted
+  1Password pairing key, an authenticated single-use challenge and an encrypted
   body; extension Origin checks remain an additional browser defense. Raw API keys
   and pairing keys never cross the local HTTP interface.
 - Destructive/bulk actions are report-only unless `--apply` is explicitly supplied.

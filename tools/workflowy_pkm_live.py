@@ -164,7 +164,7 @@ def cycle(args):
                 "Backup differs from proposed input")
         journal = private_directory(folder / "live")
         try:
-            with WorkflowyClient(load_api_key(provider="bitwarden"), timeout=90) as api:
+            with WorkflowyClient(load_api_key(provider="1password"), timeout=90) as api:
                 # A no-op cycle still verifies the authenticated outline.
                 result = apply(api, before, plan, journal)
         except Exception:
@@ -200,7 +200,7 @@ def main():
     parser.add_argument("--rollback", type=Path)
     args = parser.parse_args()
     if args.rollback:
-        with WorkflowyClient(load_api_key(provider="bitwarden"), timeout=90) as api:
+        with WorkflowyClient(load_api_key(provider="1password"), timeout=90) as api:
             print(json.dumps({"rolled_back": rollback(api, args.rollback)}))
         return
     require(all((args.cache, args.desktop_root, args.bindings, args.state, args.model)),

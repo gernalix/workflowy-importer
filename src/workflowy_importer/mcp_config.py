@@ -1,16 +1,15 @@
-"""Explicit operator setup of a separate, scoped Bitwarden MCP credential."""
+"""Explicit operator setup of a separate, scoped 1Password MCP credential."""
 from __future__ import annotations
 
 import asyncio
 import json
 import os
 import resource
-import stat
 import subprocess
-import tempfile
 from pathlib import Path
 
-from .credentials import CredentialError, MCP_FIELD, MCP_REFERENCE, load_mcp_url
+from .credentials import (CredentialError, MCP_FIELD, MCP_REFERENCE, _reader_environment,
+                          load_mcp_url, mcp_reference_configured)
 from .mcp_client import connect_native, validate_url
 
 
@@ -26,91 +25,51 @@ def clipboard_link() -> str:
     return validate_url(proc.stdout.strip())
 
 
-def _entry(action: str, *, identifier: str | None = None, payload: dict | None = None) -> dict:
-    argv = [str(Path.home() / ".local/bin/bws-entry"), action]
-    if identifier is not None:
-        argv.append(identifier)
-    try:
-        proc = subprocess.run(argv, input=json.dumps(payload) if payload is not None else "",
-                              capture_output=True, text=True, timeout=60, check=False)
-        if proc.returncode:
-            raise CredentialError("Bitwarden write not confirmed; inspect state before retrying")
-        result = json.loads(proc.stdout)
-        if not isinstance(result, dict):
-            raise ValueError
-        return result
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        raise CredentialError("Bitwarden write not confirmed; inspect state before retrying") from None
+def _local_operator() -> None:
+    # Do not strip remote-session markers before invoking the desktop helper.
+    blocked = {"SSH_TTY", "SSH_CLIENT", "SSH_CONNECTION", "OP_ACCOUNT", "OP_CONFIG_DIR",
+               "OP_SERVICE_ACCOUNT_TOKEN", "OP_CONNECT_HOST", "OP_CONNECT_TOKEN"}
+    if any(k in blocked or k.startswith("OP_SESSION") for k in os.environ):
+        raise CredentialError("Use a local Fedora terminal with your desktop 1Password account.")
 
 
-def _check_receipt(receipt: dict, config: dict, identifier: str | None = None):
-    if (receipt.get("key") != MCP_REFERENCE or receipt.get("projectId") != config.get("projectId")
-            or not isinstance(receipt.get("id"), str)
-            or (identifier is not None and receipt["id"] != identifier)):
-        raise CredentialError("Unexpected Bitwarden credential identity; no automatic retry")
-
-
-def store_mcp_link(link: str) -> None:
+def store_mcp_link(link: str, *, prepared_create: bool = False) -> None:
+    """Only explicit operator setup can use the separate desktop helper."""
     link = validate_url(link)
-    path = Path.home() / ".config/bws/references.json"
+    if not mcp_reference_configured():
+        raise CredentialError("Prepare the dedicated 1Password profile first.")
+    if not prepared_create and load_mcp_url() == link:
+        return
+    _local_operator()
+    mode = "create" if prepared_create else "update"
+    writer = Path.home() / ".local/bin/op-runtime-set"
+    expected = {"ref": MCP_REFERENCE, "field": MCP_FIELD,
+                "action": "created" if prepared_create else "updated"}
+    environment = _reader_environment()
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
+        if name in os.environ:
+            environment[name] = os.environ[name]
     try:
-        st = path.lstat()
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
-            raise CredentialError("Bitwarden reference file must be a private regular file")
-        before = path.read_bytes()
-        config = json.loads(before)
-        refs = config["references"]
-        if config["host"] != "fedora" or not isinstance(refs, dict):
-            raise CredentialError("Expected the existing scoped Fedora Bitwarden runtime")
-    except (OSError, ValueError, KeyError, TypeError):
-        raise CredentialError("Bitwarden reference configuration unavailable") from None
-    if MCP_REFERENCE in config.get("readOnlyReferences", {}):
-        raise CredentialError("Native credential reference is read-only")
-    value = f"{MCP_FIELD}={link}\n"
-    if MCP_REFERENCE in refs:
-        identifier = refs[MCP_REFERENCE]["id"]
-        receipt = _entry("inspect", identifier=identifier)
-        _check_receipt(receipt, config, identifier)
-        receipt = _entry("update", identifier=identifier, payload={
-            "expectedRevision": receipt["revisionDate"], "value": value,
-        })
-        _check_receipt(receipt, config, identifier)
-    else:
-        receipt = _entry("create", payload={
-            "key": MCP_REFERENCE, "value": value,
-            "note": "Workflowy Desktop loopback connection; dedicated native MCP credential.",
-        })
-        _check_receipt(receipt, config)
-        identifier = receipt["id"]
-        # The existing API credential and all other reference metadata stay intact.
-        # If another owner changed the configuration, leave the created vault item
-        # intact and stop rather than replacing their changes or creating again.
-        if path.read_bytes() != before:
-            raise CredentialError(f"Vault item created ({identifier}); reference file changed, manual reconciliation needed")
-        refs[MCP_REFERENCE] = {"id": identifier}
-        temp_name = None
-        try:
-            with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as temp:
-                temp_name = temp.name
-                os.fchmod(temp.fileno(), 0o600)
-                json.dump(config, temp, indent=2)
-                temp.write("\n")
-                temp.flush()
-                os.fsync(temp.fileno())
-            if path.read_bytes() != before:
-                raise CredentialError(f"Vault item created ({identifier}); reference file changed, manual reconciliation needed")
-            os.replace(temp_name, path)
-        finally:
-            if temp_name is not None and os.path.exists(temp_name):
-                os.unlink(temp_name)
+        proc = subprocess.run(
+            [str(writer), "--ref", MCP_REFERENCE, "--field", MCP_FIELD, "--mode", mode],
+            input=link, capture_output=True, encoding="utf-8", env=environment,
+            check=False,
+        )
+        if proc.returncode or json.loads(proc.stdout) != expected:
+            raise ValueError
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        raise CredentialError("1Password write not confirmed. Inspect the item before retrying.") from None
     if load_mcp_url() != link:
-        raise CredentialError("Vault readback failed; do not repeat the write blindly")
+        raise CredentialError("1Password readback failed. Do not retry the write automatically.")
 
 
-async def configure_from_clipboard() -> dict:
+async def configure_from_clipboard(*, prepared_create: bool = False) -> dict:
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    _local_operator()
+    if not mcp_reference_configured():
+        raise CredentialError("Prepare the dedicated 1Password profile first.")
     link = clipboard_link()
     async with connect_native(link):
         pass
-    await asyncio.to_thread(store_mcp_link, link)
+    await asyncio.to_thread(store_mcp_link, link, prepared_create=prepared_create)
     return {"configured": True, "reference": MCP_REFERENCE, "handshake": True, "vault_readback": True}

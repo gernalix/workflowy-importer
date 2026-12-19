@@ -20,8 +20,8 @@ class CredentialTests(unittest.TestCase):
     def setUp(self):
         # These tests exercise legacy file precedence, never desktop credentials.
         for name, kwargs in (
-            ("_bitwarden_configured", {"return_value": False}),
-            ("_bitwarden_credential", {"side_effect": AssertionError("live vault access forbidden in legacy tests")}),
+            ("_onepassword_configured", {"return_value": False}),
+            ("_onepassword_credential", {"side_effect": AssertionError("live vault access forbidden in legacy tests")}),
             ("_systemd_credential", {"return_value": None}),
             ("_secret_service_lookup", {"return_value": None}),
         ):

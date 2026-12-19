@@ -15,45 +15,49 @@ SECRET_SERVICE_ATTRIBUTES = (
     "credential",
     "workflowy-api-key",
 )
-PROVIDERS = ("auto", "bitwarden", "systemd", "secret-service", "env", "legacy-file")
+PROVIDERS = ("auto", "1password", "systemd", "secret-service", "env", "legacy-file")
 
 
 class CredentialError(RuntimeError):
     pass
 
 
-def _bitwarden_configured() -> bool:
-    path = Path.home() / ".config/bws/references.json"
-    if not path.exists():
-        return False
-    try:
-        return "FEDORA_WORKFLOWY_ENV" in json.loads(path.read_text())["references"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise CredentialError("Bitwarden reference configuration is invalid") from exc
+def _onepassword_configured() -> bool:
+    # Losing a reference, a keychain or a config file must not enable an old key.
+    home = Path.home()
+    return (os.path.lexists(home / ".config/1password-workflows/runtime.json")
+            or os.path.lexists(home / ".local/bin/op-credential"))
 
 
-def _bitwarden_field(field: str, *, reference: str = "FEDORA_WORKFLOWY_ENV") -> str:
+def _reader_environment():
+    return {key: os.environ[key] for key in (
+        "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME",
+    ) if key in os.environ} | {"PATH": "/usr/bin:/bin"}
+
+
+def _onepassword_field(field: str, *, reference: str = "FEDORA_WORKFLOWY_ENV") -> str:
     # The existing host runtime validates the project, strips its machine token,
     # and injects only this field. Child output stays in this private pipe.
-    runtime = Path.home() / ".local/bin/bws-credential"
-    environment = dict(os.environ)
-    for name in ("BWS_ACCESS_TOKEN", "WORKFLOWY_API_KEY", "WORKFLOWY_CAPTURE_TOKEN", "WORKFLOWY_MCP_URL", "RUST_LOG", "RUST_BACKTRACE"):
-        environment.pop(name, None)
+    runtime = Path.home() / ".local/bin/op-credential"
+    environment = _reader_environment()
     try:
         result = subprocess.run(
             [str(runtime), "--ref", reference, "--var", field, "--",
-             sys.executable, "-c", "import os,sys;sys.stdout.write(os.environ[sys.argv[1]])", field],
-            capture_output=True, text=True, env=environment, timeout=55, check=False,
+             sys.executable, "-IBS", "-c", "import os,sys;sys.stdout.write(os.environ[sys.argv[1]])", field],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL, env=environment, timeout=55, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
-        raise CredentialError("Bitwarden Workflowy credential is unavailable") from None
+        raise CredentialError("1Password Workflowy credential is unavailable") from None
     if result.returncode:
-        raise CredentialError("Bitwarden Workflowy credential retrieval failed")
-    return _nonempty(result.stdout, "Bitwarden")
+        raise CredentialError("1Password Workflowy credential retrieval failed")
+    if any(c in result.stdout for c in ("\0", "\r", "\n")):
+        raise CredentialError("Invalid 1Password field")
+    return _nonempty(result.stdout, "1Password")
 
 
-def _bitwarden_credential() -> str:
-    return _bitwarden_field("WORKFLOWY_API_KEY")
+def _onepassword_credential() -> str:
+    return _onepassword_field("WORKFLOWY_API_KEY")
 
 
 MCP_REFERENCE = "FEDORA_WORKFLOWY_MCP"
@@ -61,26 +65,32 @@ MCP_FIELD = "WORKFLOWY_MCP_URL"
 
 
 def mcp_reference_configured() -> bool:
-    path = Path.home() / ".config/bws/references.json"
-    if not path.exists():
+    path = Path.home() / ".config/1password-workflows/runtime.json"
+    if not os.path.lexists(path):
+        if _onepassword_configured():
+            raise CredentialError("1Password profile is missing")
         return False
     try:
-        return MCP_REFERENCE in json.loads(path.read_text())["references"]
+        data = json.loads(_read_protected_file(path))
+        refs = data["references"]
+        if not isinstance(refs, dict):
+            raise ValueError
+        return MCP_REFERENCE in refs
     except (OSError, ValueError, KeyError, TypeError):
-        raise CredentialError("Bitwarden reference configuration is invalid") from None
+        raise CredentialError("1Password reference configuration is invalid") from None
 
 
 def load_mcp_url() -> str:
     """Dedicated native connection link from the existing scoped vault."""
-    return _bitwarden_field(MCP_FIELD, reference=MCP_REFERENCE)
+    return _onepassword_field(MCP_FIELD, reference=MCP_REFERENCE)
 
 
 def load_capture_token() -> str:
     """Dedicated capture pairing key: vault only, with no legacy fallback."""
     from .capture_auth import TOKEN_PATTERN
-    value = _bitwarden_field("WORKFLOWY_CAPTURE_TOKEN")
+    value = _onepassword_field("WORKFLOWY_CAPTURE_TOKEN")
     if not TOKEN_PATTERN.fullmatch(value):
-        raise CredentialError("Bitwarden capture pairing key has an invalid format")
+        raise CredentialError("1Password capture pairing key has an invalid format")
     return value
 
 
@@ -160,15 +170,13 @@ def load_api_key(
 ) -> str:
     """Resolve the Workflowy API key through a context-appropriate provider.
 
-    Auto order is systemd credential -> Secret Service/libsecret -> ephemeral
-    environment -> protected legacy file. The legacy file remains only for
-    migration/backward compatibility. An explicitly selected provider fails
-    closed instead of silently downgrading to another provider.
+    Auto uses the Fedora 1Password reader wherever installed. Elsewhere,
+    explicit providers fail closed and the compatibility order stays intact.
     """
 
     selected = (provider or os.environ.get("WORKFLOWY_CREDENTIAL_PROVIDER") or "auto").strip().lower()
-    if selected == "auto" and _bitwarden_configured():
-        selected = "bitwarden"
+    if selected == "auto" and _onepassword_configured():
+        selected = "1password"
     if selected not in PROVIDERS:
         raise CredentialError(
             f"Unsupported Workflowy credential provider {selected!r}; expected one of {', '.join(PROVIDERS)}"
@@ -177,8 +185,8 @@ def load_api_key(
     legacy_path = Path(secret_file).expanduser()
 
     def resolve(name: str) -> str | None:
-        if name == "bitwarden":
-            return _bitwarden_credential()
+        if name == "1password":
+            return _onepassword_credential()
         if name == "systemd":
             return _systemd_credential()
         if name == "secret-service":

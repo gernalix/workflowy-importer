@@ -1,7 +1,7 @@
 # Local capture protocol v1
 
 The server loads a dedicated random 256-bit-or-stronger base64url key from the
-Fedora Bitwarden field `WORKFLOWY_CAPTURE_TOKEN`. The trusted extension holds the
+Fedora 1Password field `WORKFLOWY_CAPTURE_TOKEN`. The trusted extension holds the
 same key in `chrome.storage.session`, never persistent/local/sync storage. No key
 is transported over HTTP. Different local UIDs are untrusted. Same-UID account,
 browser/extension compromise or an authorized client's deliberate key disclosure

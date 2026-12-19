@@ -21,13 +21,13 @@ class CredentialProviderTests(unittest.TestCase):
                               side_effect=AssertionError('live credential subprocess forbidden'))
         external.start()
         self.addCleanup(external.stop)
-        configured = mock.patch("workflowy_importer.credentials._bitwarden_configured", return_value=False)
+        configured = mock.patch("workflowy_importer.credentials._onepassword_configured", return_value=False)
         self.configured = configured.start()
         self.addCleanup(configured.stop)
 
     def test_configured_vault_failure_never_reads_legacy_or_environment(self):
         self.configured.return_value = True
-        with mock.patch("workflowy_importer.credentials._bitwarden_credential", side_effect=CredentialError("unavailable")), mock.patch(
+        with mock.patch("workflowy_importer.credentials._onepassword_credential", side_effect=CredentialError("unavailable")), mock.patch(
             "workflowy_importer.credentials._secret_service_lookup", side_effect=AssertionError("fallback")
         ), mock.patch.dict(os.environ, {"WORKFLOWY_API_KEY": "stale"}):
             with self.assertRaises(CredentialError):
@@ -36,13 +36,13 @@ class CredentialProviderTests(unittest.TestCase):
     def test_vault_is_refreshed_and_inherited_secrets_are_not_forwarded(self):
         self.configured.return_value = True
         with mock.patch("workflowy_importer.credentials.subprocess.run") as run, mock.patch.dict(
-            os.environ, {"BWS_ACCESS_TOKEN": "bootstrap", "WORKFLOWY_API_KEY": "stale", "RUST_LOG": "trace"}
+            os.environ, {"OP_SERVICE_ACCOUNT_TOKEN": "synthetic", "BWS_ACCESS_TOKEN": "bootstrap", "WORKFLOWY_API_KEY": "stale", "RUST_LOG": "trace"}
         ):
             run.side_effect = [mock.Mock(returncode=0, stdout="first"), mock.Mock(returncode=0, stdout="second")]
             self.assertEqual(load_api_key(), "first")
             self.assertEqual(load_api_key(), "second")
             for call in run.call_args_list:
-                self.assertFalse({"BWS_ACCESS_TOKEN", "WORKFLOWY_API_KEY", "RUST_LOG"} & call.kwargs["env"].keys())
+                self.assertFalse({"OP_SERVICE_ACCOUNT_TOKEN", "BWS_ACCESS_TOKEN", "WORKFLOWY_API_KEY", "RUST_LOG"} & call.kwargs["env"].keys())
                 self.assertTrue(call.kwargs["capture_output"])
 
     def test_systemd_credential_has_priority(self) -> None:

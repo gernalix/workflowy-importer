@@ -24,24 +24,22 @@ The systemd templates set `PYTHONPATH` themselves and execute `/usr/bin/python3 
 
 ## API key
 
-Credential access is provider-based rather than hard-wired to one plaintext file. In automatic mode the resolver uses, in order:
+On Fedora, automatic mode uses the 1Password reader whenever its command or
+configuration is present. The reader selects only `WORKFLOWY_API_KEY` from
+`FEDORA_WORKFLOWY_ENV`. Missing permissions, an unavailable keychain or a
+broken profile stop the operation. The reader controls refresh and expiry.
+Use `--credential-provider 1password` to require this path on any machine.
+Only reference metadata belongs in configuration. Keep secrets out of Git
+and command arguments.
 
-When the Fedora runtime reference `FEDORA_WORKFLOWY_ENV` is configured in
-`~/.config/bws/references.json`, automatic mode uses Bitwarden Secrets Manager
-exclusively. The installed `~/.local/bin/bws-credential` validates the project
-and retrieves only `WORKFLOWY_API_KEY` on every resolution. A locked desktop
-keyring or vault failure stops the operation without legacy fallback. Existing
-processes keep credentials already loaded; a subsequent client construction
-reads the vault again. `--credential-provider bitwarden` selects it explicitly.
-Only reference metadata belongs in configuration; no key belongs in Git or argv.
-Without that runtime reference, the compatibility order remains:
+For a host without this reader or its configuration the compatibility order is:
 
 1. a systemd credential named `workflowy-api-key` from `$CREDENTIALS_DIRECTORY`;
 2. the desktop Secret Service/libsecret entry identified by `application=workflowy-importer`, `credential=workflowy-api-key`;
-3. an already-set ephemeral `WORKFLOWY_API_KEY` environment variable;
-4. the legacy protected file `~/.config/codex/secrets/workflowy-api-key`.
+3. the legacy protected file `~/.config/codex/secrets/workflowy-api-key`
+4. an already-set ephemeral `WORKFLOWY_API_KEY` environment variable.
 
-The legacy providers are kept only for migration/backward compatibility. New operational Fedora setups must configure the appropriate Bitwarden Secrets Manager runtime from the first configuration. Existing native Secret Service or systemd credential providers remain compatibility paths until their consumer migration is verified. The program never prints or persists the key.
+The legacy providers are kept only for migration/backward compatibility. New operational Fedora setups must configure the appropriate 1Password runtime from the first configuration. Existing native Secret Service or systemd credential providers remain compatibility paths until their consumer migration is verified. The program never prints or persists the key.
 
 For an explicitly required legacy Secret Service migration only, store the key without putting it on a command line:
 
@@ -181,11 +179,20 @@ python3 -m workflowy_importer.bridge_cli mcp-configure --apply
 python3 -m workflowy_importer.bridge_cli mcp-status
 ```
 
-Setup verifies the local MCP handshake before saving the connection in the
-dedicated scoped Bitwarden reference `FEDORA_WORKFLOWY_MCP`, field
+Setup verifies the local MCP handshake and delegates any change to the
+separate operator command `~/.local/bin/op-runtime-set`. An unchanged link
+needs no write. For a change use a local foreground terminal. Confirm in
+the desktop app and enter `SI` only after checking the field and version.
+The helper manages its own five-minute timeout. A missing mapping blocks
+setup. Use `--prepared-create` only for an explicitly preassigned empty
+profile. The existing Workflowy profile is assigned. Account access for
+the bridge stays read-only. After
+an uncertain response, verify the existing value before making any change.
+The helper stores the link in the
+dedicated scoped 1Password reference `FEDORA_WORKFLOWY_MCP`, field
 `WORKFLOWY_MCP_URL`. The existing `FEDORA_WORKFLOWY_ENV` API/capture entry
-is not changed. The host reference file contains only the vault item ID;
-the link is never printed, written into Git/config, or passed as an argument.
+is not changed. The host reference file contains routing metadata only.
+The link is never printed, written into Git/config, or passed as an argument.
 The transport accepts only `http://127.0.0.1:<port>/mcp/<token>`, with the
 documented port range 1024–49151, no proxies or redirects. Repeat explicit
 setup after rotating the link. To test a copied link without saving it,
@@ -331,16 +338,16 @@ wf serve
 ```
 
 Before deploying the authenticated capture adapter, configure a **dedicated**
-`WORKFLOWY_CAPTURE_TOKEN` in the existing Fedora Bitwarden runtime reference
+`WORKFLOWY_CAPTURE_TOKEN` in the existing Fedora 1Password runtime reference
 `FEDORA_WORKFLOWY_ENV`. Use a random key with at least 256 bits of entropy,
 encoded as 43–128 base64url characters; never reuse the Workflowy API key.
-The adapter retrieves only this field through `bws-credential`, with no legacy
+The adapter retrieves only this field through `op-credential`, with no legacy
 or inherited-environment fallback. Missing/invalid pairing configuration prevents
 the listener from starting. This source change does not create a vault entry,
 install dependencies, restart the current bridge or migrate existing clients.
 
 Load `browser-extension/` in Chrome/Chromium 106+, open its options and enter the
-dedicated capture pairing key from Bitwarden. It is held only in trusted extension
+dedicated capture pairing key from 1Password. It is held only in trusted extension
 session storage; pair again after a browser restart or extension reload. Then click
 the action while the desired ChatGPT conversation is open.
 

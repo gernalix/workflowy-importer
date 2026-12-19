@@ -53,7 +53,7 @@ dependencies:
   purpose: Markdown parsing.
 - name: MCP Python SDK 1.27+ (optional)
   purpose: Native Desktop bulk renames and explicit disposable benchmark.
-- name: Fedora Bitwarden runtime
+- name: Fedora 1Password runtime
   purpose: Configured vault credential provider; no legacy fallback after a configured
     vault failure.
 - name: cryptography AESGCM

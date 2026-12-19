@@ -34,8 +34,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     status = sub.add_parser("mcp-status", help="Check the configured native Workflowy connection")
     status.add_argument("--clipboard", action="store_true", help="Check an explicitly copied connection link without saving it")
-    configure = sub.add_parser("mcp-configure", help="Store a copied connection link in the scoped Bitwarden vault")
+    configure = sub.add_parser("mcp-configure", help="Store a copied connection link in the scoped 1Password vault")
     configure.add_argument("--apply", action="store_true", required=True)
+    configure.add_argument("--prepared-create", action="store_true",
+                           help="Only for an explicitly prepared empty 1Password profile")
     rename = sub.add_parser("rename-nodes", help="Verify and optionally apply a guarded JSON bulk rename")
     rename.add_argument("plan", type=Path)
     rename.add_argument("--backend", choices=["auto", "mcp", "rest"], default="auto")

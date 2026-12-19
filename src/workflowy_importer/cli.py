@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Callable
 
 from .api import WorkflowyAPIError, WorkflowyClient
-from .credentials import CredentialError, DEFAULT_SECRET_FILE, load_api_key
+from .credentials import PROVIDERS, CredentialError, DEFAULT_SECRET_FILE, load_api_key
 from .markdown import LinkResolver, build_tree, count_links, preview_tree, render_inline
 from .model import ImportNode
 
@@ -246,9 +246,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--credential-provider",
-        choices=("auto", "bitwarden", "systemd", "secret-service", "env", "legacy-file"),
+        choices=PROVIDERS,
         default="auto",
-        help="Credential provider (auto uses configured Bitwarden exclusively, otherwise compatibility providers)",
+        help="Credential provider (auto uses configured 1Password exclusively, otherwise compatibility providers)",
     )
     parser.add_argument(
         "--api-key-env",
