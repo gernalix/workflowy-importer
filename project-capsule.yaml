@@ -172,6 +172,7 @@ references:
 freshness:
   reviewed_commit: 7c0fc5f66bd5b55f05fcfc37523a4314d7891078
   watch_paths:
+  - .github/requirements-ci.txt
   - src
   - deploy
   - browser-extension
